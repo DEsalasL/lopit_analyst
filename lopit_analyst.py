@@ -1,4 +1,4 @@
-''' #!/home/user/.conda/envs/lopit_analyst/bin/python '''
+''' #!/home/user/.conda/envs/lopit_analyst_dev/bin/python '''
 import gc
 import os
 import sys
