@@ -13,8 +13,8 @@ import svm_knn_rf_clustering as sml
 
 
 #   Info  #
-__author__ = ['Dayana Salas-Leiva', 'Konstantin Barylyuk']
-__version__ = '0.0.1'
+__author__ = ['Dayana Salas-Leiva']
+__version__ = '1.0.'
 #   End Info   #
 
 
