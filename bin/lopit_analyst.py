@@ -1,4 +1,4 @@
-''' #!/home/user/.conda/envs/lopit_analyst_dev/bin/python '''
+'''/home/user/miniforge3/envs/lopit_analyst_dev//bin/python'''
 import os
 import sys
 import charms
