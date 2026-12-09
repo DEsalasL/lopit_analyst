@@ -311,7 +311,7 @@ If a combination fails, the remaining combinations are still processed, the outp
 
 \# Missing value imputation and aggregation of PSMs by master protein accession and psm sequence (peptide level):
 ```
-lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_peptide_level/df_for_clustering \
+lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_protein_level/df_for_clustering \
                             --out_name Pmar_peptide_level \
                             --group_combinations all \
                             --tsne_method exact \
@@ -338,16 +338,40 @@ Within newly created ‘Step5__Clustering_Pmar_peptide_level’: same outputs as
 
 
 # Step 6. Supervised machine learning classification (sml)
-Four supervised machine learning methods are implemented: Support vector machine (SVM), K-Nearest Neighbors (KNN), Random Forest (RF), and Naïve Bayes (NB). For each method the best hyperparameters for a given dataset are obtanined and used for training and classification. All of the methods are estimated for all experiment combinations obtained in Step5. The markers provided for training can be used as they are specifying the method ‘unbalanced’ to the ‘--balancing_method’ flag. However, the variable number of proteins working in different organelles, hence, the variable number of available markers per organelle can create biases during classification process. A way to mitigate such a bias is to use a balanced training set via generation of synthetic markers (e.g., ‘borderline’, ‘over_under’ or ‘smote’).  a Three and four majority rule classification is also generated using HDBSCAN classification and the four methods.  TAGM classification may be added at a later stage if provided, then HDBSCAN is replaced for TAGM for the three and four majority rule classification.
+Three supervised machine learning methods are implemented: Support vector machine (SVM), Random Forest (RF), and ensemble by stacking SVM and RF as base estimators, with RF as metaestimator. For each method the best hyperparameters for a given dataset are obtanined and used for training and classification. A common prediction is also generated for stand-alone predictions with SVM and RF
+- How to specify the columns to be used in the analysis:
+   1) You must provide a txt file containing the names of the continous columns in the input file (--continuous_columns Pmarinus.continuous_cols.txt).
+      The workflow also allows the inclusion of categorical data, but unfortunately, the methods implemented here do not seem work well with such data and you should not include it, if you do so, do it at your own risk.
+   2) You can either use all of the specified continuous columns or apply a the '--feature_selection' flag to select the most informative continuous columns in your data.
+- Scaling:
+  You must set '--scaling False' if you are using solely TMT data that was preprocessed with the lopit_analyst_workflow (as it produces normalized TMT data). However, you must set '--scaling True' if you want to use calc.pI (isoelectric point). 
+- Markers:
+  1) As the number of proteins in the organelles vary, usually, a variable or unbalanced number of markers per organelle is available for machine learning. Such unbalance could lead to biases during the classification process. Hence, the workflow allows the user to balance training set via generation of synthetic markers (e.g., ‘Borderline’, or ‘Smote’) and to select the desired strategy (e.g., minority, not_minority, not_majority, all, auto, keep_ratio). For information on the strategies see https://imbalanced-learn.org/stable/references/generated/imblearn.over_sampling.SMOTE.html
+  2) The workflow splits the provided markers according to user-specified fractions:
+     - training and test sets to yield classifications with uncalibrated probabilities, or
+     - training, calibration, and test sets to yield classifications with calibrated probabilities. To enable this behavior set '--calibration True' and provide the corresponding fraction value for each set.  Depending on the number or markers per organelle, you might have very few markers for calibration and in such a case calibration will be unrealiable. For this reason, the workflow allows you to generate synthetic markers by setting '--augment_calibration_set True'.
+- Parallel processing:
+  To enable paralell processing you can pass the number of CPUs to be used for the process. For example, n_jobs 1 or n_jobs 2 will allow you to use 1 or 2 CPUs, respectively. You can also use -2 to use all but 1 available CPUs. However, you must be careful when declaring n_jobs -2 as you might interfere with other concurrent processes in the system.
+
+** Note: for each method you will find a directory containing the metrics needed to judge whether you should or not trust the predicted classification.**
 
 \# SML by master protein accession:
 ```
-lopit_analyst.py sml --input Step5__Clustering_Pmar_protein_level \
+lopit_analyst.py sml --input Step5__Clustering_Pmar_protein_level/PL1PL2PLNPLO/All_results_PL1PL2PLNPLO.markers_mapped.tsv \
                      --out_name Pmar_protein_level_smote \
-                     --recognition_motif  Final_df_ \
                      --markers_file  Pmar_385markers.19359.12112024.capitalized.tsv \
-                     --markers_type global \
-                     --balancing_method smote \
+                     --balancing_method Smote \
+                     --sampling_strategy auto \
+                     --threshold 0.99 \
+                     --scaling True \
+                     --continuous_columns Pmarinus.continuous_cols.txt \
+                     --n_jobs -2  \
+                     --out_name $output_dir\protein_smote_0.99 \
+                     --calibration True  \
+                     --test_fraction 0.2 \
+                     --training_fraction 0.5 \
+                     --calibration_fraction 0.3 \
+                     --augment_calibration_set True \
                      --additional_file Pmarinus.eval0.001.PTHR17-Score.tsv
 ```
 ### Outputs produced: 
@@ -356,24 +380,32 @@ A new directory for each directory in Step5 is created containing:
 ### Maing output:
 - Final_df_<experiment_combination>.SML.Supervised.ML.tsv
 ### Additional outputs
-- original and synthetic markers used during training, validation, and test:  
-  <experiment_combination>_original_and_synthetic_markers.tsv
+- 
 - Assessment metrics by experiment (precision, recall, f1-score, support):
   SVM.<experiment_combination>.assessment.metrics.xlsx, 
-  KNN.<experiment_combination>.assessment.metrics.xlsx, 
   RF.<experiment_combination>.assessment.metrics.xlsx, 
-  NB.<experiment_combination>.assessment.metrics.xlsx
+  STACK.<experiment_combination>.assessment.metrics.xlsx (STACK corresponds to the ensemble of SVM and RF(RF))
+
 - Detailed probabilities for each method:
   <experiment_combination>.probabilities.xlsx
 
 \# SML by master protein accession and psms sequence:
 ```
-lopit_analyst.py sml --input Step5__Clustering_Pmar_accpsm \
-                     --out_name Pmar_peptide_level_smote \
-                     --recognition_motif  Final_df_ \
+lopit_analyst.py sml --input Step5__Clustering_Pmar_accpsm/PL1PL2PLNPLO/All_results_PL1PL2PLNPLO.tsv \
+                     --out_name Pmar_protein_level_smote \
                      --markers_file  Pmar_385markers.19359.12112024.capitalized.tsv \
-                     --markers_type global \
-                     --balancing_method smote \
+                     --balancing_method SmoteNC \
+                     --sampling_strategy auto \
+                     --threshold 0.99 \
+                     --scaling True \
+                     --continuous_columns Pmarinus.continuous_cols.txt \
+                     --n_jobs -2  \
+                     --out_name $output_dir\protein_smote_0.99 \
+                     --calibration True  \
+                     --test_fraction 0.2 \
+                     --training_fraction 0.5 \
+                     --calibration_fraction 0.3 \
+                     --augment_calibration_set True \
                      --additional_file Pmarinus.eval0.001.PTHR17-Score.tsv
 ```
 ### Outputs produced: 
