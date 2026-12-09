@@ -24,6 +24,27 @@ from dash import Dash, dcc, html, Input, Output, callback
 from sklearn.metrics import (precision_recall_curve, roc_curve,
                              precision_score, recall_score, f1_score)
 
+"""
+Utility functions for LOPIT data analysis and visualization.
+
+This module provides a comprehensive set of helper functions for processing,
+analyzing, and visualizing LOPIT proteomics data, including:
+- Data formatting and preparation (PSMs, proteins, phenotype data)
+- TMT channel management and color assignments
+- Figure generation and PDF/image manipulation
+- Missing value analysis and filtering
+- Machine learning utilities (threshold optimization, predictions)
+- Clustering analysis and cluster comparison
+- Efficiency calculations for TMT labeling
+- DataFrame merging and manipulation
+
+Constants:
+    tmt_chans (list): Available TMT channel names (TMT126-TMT135N)
+    colors (list): Color palette for visualizations
+"""
+
+
+
 #   ---   available TMT channels, internal equivalences, and colors ---   #
 
 #   ---   colors and tmt channels   ---   #
@@ -45,13 +66,16 @@ colors = ['gold', '#fb9a99', '#e31a1c', '#a6cee3', '#1f78b4',
 
 
 
-#   --- patch for bug in large pivot table function  ---   #
-
-#   ---
-
-
+#   --- patch for bug in the large pivot table function  ---   #
 
 def name_combos():
+    """
+    Generate all possible 4-digit combinations for TMT channel naming.
+
+    Returns:
+        list: List of TMT channel name combinations (e.g., ['TMT126', ...])
+    """
+
     digits = list(string.digits[1:])
     combos = []
     for comb in combinations(digits, 4):
@@ -61,6 +85,17 @@ def name_combos():
 
 
 def set_tag_info(long_lst, short_lst):
+    """
+    Pair elements from two lists of equal length, excluding None values.
+
+    Args:
+        long_lst (list): First list of values
+        short_lst (list): Second list of values
+
+    Returns:
+        list: List of paired tuples excluding pairs with None values
+    """
+
     l = []
     for i in (list(p for p in pair) for pair in zip_longest(long_lst, short_lst)
               if None not in pair):
@@ -72,6 +107,18 @@ combos = name_combos()
 
 
 def set_tags(names, colors, tmt_chans):
+    """
+    Create a mapping dictionary of TMT channels to name-color combinations.
+
+    Args:
+        names (list): TMT channel name combinations
+        colors (list): Color values for visualization
+        tmt_chans (list): Standard TMT channel names
+
+    Returns:
+        dict: Dictionary mapping TMT channels to color-name combinations
+    """
+
     c = set_tag_info(names, colors)
     return {entry[1]: entry[0] for entry in set_tag_info(c, tmt_chans)}
 
@@ -80,14 +127,38 @@ taginf = set_tags(combos, colors, tmt_chans)
 
 
 def custom_taginf(tags, df):
+    """
+    Filter the tag-information dictionary to include only TMT quantitative columns
+    present in DataFrame.
+
+    Args:
+        tags (dict): Tag information dictionary
+        df (DataFrame): Data frame with TMT columns
+
+    Returns:
+        dict: Filtered tag dictionary containing only columns in df
+    """
+
     all_cols = list(df.filter(regex=r'^TMT.*\d+').columns)
     return {k: tags[k] for k in tags.keys() if k in all_cols}
 
 
-#   --- end of patch for large pivot table module bug  ---   #
+#   --- end of the patch for the large pivot table module bug ---   #
 
-#    ---  writing command lines ---   ###
+#    --- writing command lines ---   ###
 def command_line_out(suffix, **kwargs):
+    """
+    Write command-line arguments to a text file for reproducibility.
+
+    Args:
+        suffix (str): File suffix for output filename
+        **kwargs: Command-line arguments as key-value pairs
+
+    Returns:
+        str: 'Done' upon successful completion
+        Creates file 'command_line_out_{suffix}.txt' in the current directory
+    """
+
     line = ''
     for k in kwargs.keys():
         if k == 'subparser_name':
@@ -100,9 +171,20 @@ def command_line_out(suffix, **kwargs):
 
 
 #  --- patchworklib object layout
-
-
 def pw_object_layout(lst_w_pw_obj):
+    """
+    Arrange patchworklib plot objects in predefined layouts based on list length.
+
+    Supports layouts for 1-10 plot objects with optimized arrangements.
+
+    Args:
+        lst_w_pw_obj (list): List of patchworklib plot objects
+
+    Returns:
+        dict or None: Dictionary with layout number as key and arranged plots as value,
+                     None if more than 10 objects are provided
+    """
+
     if len(lst_w_pw_obj) == 1:
         return {1: (lst_w_pw_obj[0])}
     elif len(lst_w_pw_obj) == 2:
@@ -141,6 +223,21 @@ def pw_object_layout(lst_w_pw_obj):
 
 
 def rendering_figures(dic, out_file):
+    """
+    Save the figure layout dictionary to a PDF file.
+
+    Args:
+        dic (dict or object): Figure layout object with savefig method
+        out_file (str): Output file path
+
+    Returns:
+        str: 'Done' upon success
+
+    Raises:
+        SystemExit: If dic is None (too many objects for a single figure)
+    """
+
+    print('Rendering figures...', sep=' ', end='\n', file=sys.stdout, flush=True)
     if dic is not None:
         dic.savefig(out_file)
         return 'Done'
@@ -151,6 +248,16 @@ def rendering_figures(dic, out_file):
 
 
 def compare_loop(list_with_tuples):
+    """
+    Generate and save PDF figures for a list of figure-name tuples.
+
+    Args:
+        list_with_tuples (list): List of tuples containing ([figures], output_name)
+
+    Returns:
+        list: List of generated PDF file paths
+    """
+
     file_paths = []
     for tup in list_with_tuples:
         fig_lst, oname = tup
@@ -169,15 +276,43 @@ def compare_loop(list_with_tuples):
     return file_paths
 
 
-def multiple_fig_to_pdf(lst, file_out):
-    with PdfPages(f'{file_out}.pdf') as pdf_pages:
-        for i, fig in enumerate(lst):
-            fig = plt.figure(i)
-            pdf_pages.savefig(fig)
-    return 'Done'
+# def multiple_fig_to_pdf(lst, file_out):
+#     """
+#     Combine multiple matplotlib figures into a single PDF file.
+#
+#     Args:
+#         lst (list): List of matplotlib figure objects
+#         file_out (str): Output filename (without .pdf extension)
+#
+#     Returns:
+#         str: 'Done' upon successful completion
+#     """
+#
+#     with PdfPages(f'{file_out}.pdf') as pdf_pages:
+#         for i, fig in enumerate(lst):
+#             fig = plt.figure(i)
+#             pdf_pages.savefig(fig)
+#     return 'Done'
 
 
 def merge_pdfs(lst_w_pdfs, outname):
+    """
+    Merge multiple PDF files into a single PDF and delete source files.
+
+    Args:
+        lst_w_pdfs (list): List of PDF file paths to merge
+        outname (str): Output filename for merged PDF
+
+    Returns:
+        str: 'Done' upon successful completion
+
+    Raises:
+        Exception: If an error occurs during PDF reading or writing
+
+    Side Effects:
+        Deletes source PDF files after a successful merge
+    """
+
     print('Merging PDFs...',
            sep=' ', end='\n', file=sys.stdout, flush=True)
     writer = PdfWriter()
@@ -209,6 +344,20 @@ def merge_pdfs(lst_w_pdfs, outname):
 
 
 def merge_images(images_lst, outname):
+    """
+    Merge multiple images horizontally into a single JPG and delete source files.
+
+    Args:
+        images_lst (list): List of image file paths
+        outname (str): Output filename (without .jpg extension)
+
+    Returns:
+        str: 'Done' upon successful completion
+
+    Side Effects:
+        Deletes source image files after merge
+    """
+
     images = [Image.open(x) for x in images_lst]
     widths, heights = zip(*(i.size for i in images))
     total_width = sum(widths)
@@ -226,7 +375,18 @@ def merge_images(images_lst, outname):
 
 
 def pdf_size(width, height):
-    # Calculate plot dimensions for 1/4 of letter size page (adjust as needed)
+    """
+    Calculate plot dimensions as fractions of a letter-size page.
+
+    Args:
+        width (float): Fraction of page width (0-1)
+        height (float): Fraction of page height (0-1)
+
+    Returns:
+        tuple: (width_inches, height_inches) for plot dimensions
+    """
+
+    # Calculate plot dimensions for 1/4 of a letter size page (adjust as needed)
     pdf_width_inches = 8.5
     pdf_height_inches = 11
     plot_width_inches = pdf_width_inches * width
@@ -235,6 +395,16 @@ def pdf_size(width, height):
 
 
 def legend_box_location():
+    """
+    Configure and position legend box outside plot area.
+
+    Positions legend in the upper left with bbox anchor and adjusts layout
+    to prevent overlap with plot content.
+
+    Result:
+        Modifies current matplotlib axes with legend and tight layout
+    """
+
     legend = plt.legend(loc='upper left',
                fontsize=4, bbox_to_anchor=(1.02, 1),
                borderaxespad=0.0)
@@ -246,6 +416,18 @@ def legend_box_location():
 
 #   ---
 def create_dir(dirname, outname):
+    """
+    Create output directory with formatted name if it doesn't exist.
+
+    Args:
+        dirname (str): Base directory name
+        outname (str): Suffix for directory name
+
+    Returns:
+        str: Absolute path to created/existing directory
+        Creates directory '{dirname}_{outname}' in current working directory
+    """
+
     cwd = os.getcwd()
     dir = os.path.join(cwd, f'{dirname}_{outname}')
     if not os.path.isdir(dir):
@@ -255,33 +437,96 @@ def create_dir(dirname, outname):
     return dir
 
 
-def garbage_collector(list_of_dfs_to_keep):
-    alldfs = [var for var in dir() if
-              isinstance(eval(var), pd.core.frame.DataFrame)]
-    for mem_df in alldfs:
-        if mem_df not in list_of_dfs_to_keep:
-            del mem_df
-    gc.collect()
-    return list_of_dfs_to_keep
+def check_names(names, column):
+    """
+    Exit unless every name is a plain file name: names read from an input
+    table become file and folder names, so a path in the table would write
+    outside the output directory.
+
+    Args:
+        names (iterable): Values of the column
+        column (str): Column name used in the error message
+    """
+
+    bad = sorted({str(n) for n in names
+                  if not re.fullmatch(r'[A-Za-z0-9._-]+', str(n))
+                  or str(n) in ('.', '..')})
+    if bad:
+        print(f'Invalid {column} names {bad}: a name must be a plain file '
+              f'name made of letters, digits, ".", "_" and "-", and not '
+              f'"." or "..".\nExiting program...',
+              sep=' ', end='\n', file=sys.stdout, flush=True)
+        sys.exit(-1)
+
+
+# def garbage_collector(list_of_dfs_to_keep):
+#     """
+#     Delete DataFrame objects from memory except specified ones.
+#
+#     Args:
+#         list_of_dfs_to_keep (list): Names of DataFrames to preserve
+#
+#     Returns:
+#         list: List of preserved DataFrame names
+#
+#     Side Effects:
+#         Deletes DataFrame objects and runs garbage collection
+#     """
+#
+#     alldfs = [var for var in dir() if
+#               isinstance(eval(var), pd.core.frame.DataFrame)]
+#     for mem_df in alldfs:
+#         if mem_df not in list_of_dfs_to_keep:
+#             del mem_df
+#     gc.collect()
+#     return list_of_dfs_to_keep
 
 #
 
-def df_integration(df1, df2, dataset):
-    #   ---   integrating charms into main df  ---   #
-    df_in1 = pd.merge(df1, df2, on='Accession', how='left')
-    #   ---   calculating quantiles and psms sums by prot group ---   #
-    ndf = psms_sums_by_protgroup(df_in1)
-    for i in ['level_0', 'level0', 'index']:
-        if i in ndf.columns.to_list():
-            del ndf[i]
-    print(f'Your final file containing TMT and accessory data integrated is:\n'
-          f'Final_df_{dataset}.tsv',
-            sep=' ', end='\n', file=sys.stdout, flush=True)
-    fpath = os.path.join(os.getcwd(), f'Final_df_{dataset}.tsv')
-    ndf.to_csv(fpath, sep='\t', index=False)
-    return ndf
+# def df_integration(df1, df2, dataset):
+#     """
+#     Integrate two DataFrames and calculate PSM statistics by protein group.
+#
+#     Args:
+#         df1 (DataFrame): Primary data frame
+#         df2 (DataFrame): Secondary data frame to merge
+#         dataset (str): Dataset name for output file
+#
+#     Returns:
+#         DataFrame: Integrated data frame with PSM statistics
+#
+#     Side Effects:
+#         Writes 'Final_df_{dataset}.tsv' to current directory
+#     """
+#
+#     #   ---   integrating charms into main df  ---   #
+#     df_in1 = pd.merge(df1, df2, on='Accession', how='left')
+#     #   ---   calculating quantiles and psms sums by prot group ---   #
+#     ndf = psms_sums_by_protgroup(df_in1)
+#     for i in ['level_0', 'level0', 'index']:
+#         if i in ndf.columns.to_list():
+#             del ndf[i]
+#     print(f'Your final file containing TMT and accessory data integrated is:\n'
+#           f'Final_df_{dataset}.tsv',
+#             sep=' ', end='\n', file=sys.stdout, flush=True)
+#     fpath = os.path.join(os.getcwd(), f'Final_df_{dataset}.tsv')
+#     ndf.to_csv(fpath, sep='\t', index=False)
+#     return ndf
 
 def psms_sums_by_protgroup(sdf):
+    """
+    Calculate PSM sums, quantiles, and bins by protein group.
+
+    Args:
+        sdf (DataFrame): Data frame with PSM columns
+
+    Returns:
+        DataFrame: Input df with added columns:
+            - Sum.PSMs.per.Protein.Group
+            - quantiles (0, 0.25, 0.5, 0.75, 1)
+            - PSMs_by_prot_group (6 bins)
+    """
+
     df = sdf.copy(deep=True)
     mycols = df.filter(regex='PSMs.per.Protein.Group').columns.to_list()
     df['Sum.PSMs.per.Protein.Group'] = df.loc[:, mycols].sum(axis=1)
@@ -295,25 +540,58 @@ def psms_sums_by_protgroup(sdf):
     return df
 
 
-def progressive_df(df1, df2, outname, how, verbosity=False,
-                   anot=pd.DataFrame()):
-    fpath = os.path.join(os.getcwd(), f'{outname}.tsv')
-    merged = pd.merge(df1, df2, left_index=True, right_index=True, how=how)
-    merged_sorted = tmt_sorted_df(merged, tmt_chans)
-    if not anot.empty:
-        anot.set_index('Accession', inplace=True)
-        new_merged = pd.merge(merged_sorted, anot, left_index=True,
-                              right_index=True, how=how)
-        if verbosity:
-            new_merged.to_csv(fpath, sep='\t', index=True)
-    else:
-        if verbosity:
-            merged_sorted.to_csv(fpath, sep='\t', index=True)
-    return merged
+# def progressive_df(df1, df2, outname, how, verbosity=False,
+#                    anot=pd.DataFrame()):
+#     """
+#     Merge two DataFrames progressively with optional annotation integration.
+#
+#     Args:
+#         df1 (DataFrame): First data frame
+#         df2 (DataFrame): Second data frame
+#         outname (str): Output file name
+#         how (str): Merge type ('left', 'right', 'inner', 'outer')
+#         verbosity (bool): Write an output file if True
+#         anot (DataFrame): Optional annotation dataframe to merge
+#
+#     Returns:
+#         DataFrame: Merged dataframe sorted by TMT channels
+#
+#     Side Effects:
+#         Writes '{outname}.tsv' if verbosity=True
+#     """
+#
+#     fpath = os.path.join(os.getcwd(), f'{outname}.tsv')
+#     merged = pd.merge(df1, df2, left_index=True, right_index=True, how=how)
+#     merged_sorted = tmt_sorted_df(merged, tmt_chans)
+#     if not anot.empty:
+#         anot.set_index('Accession', inplace=True)
+#         new_merged = pd.merge(merged_sorted, anot, left_index=True,
+#                               right_index=True, how=how)
+#         if verbosity:
+#             new_merged.to_csv(fpath, sep='\t', index=True)
+#     else:
+#         if verbosity:
+#             merged_sorted.to_csv(fpath, sep='\t', index=True)
+#     return merged
 
 #  --- Start: matrices correction workflows ---
 
-def experiment_assigment(df, exp_pref, col):
+def experiment_assignment(df, exp_pref, col):
+    """
+    Assign experiment names to rows based on column content matching.
+
+    Args:
+        df (DataFrame): Input data frame
+        exp_pref (list or dict): Experiment name mapping or [value, name] pair
+        col (str): Column name for inferring experiments
+
+    Returns:
+        DataFrame: Data frame with added 'Experiment' column
+
+    Raises:
+        SystemExit: If a column is not declared or row counts don't match
+    """
+
     if col is None:
         print('No column for inferring experiment names has been declared',
                sep=' ', end='\n', file=sys.stdout, flush=True)
@@ -346,6 +624,22 @@ def experiment_assigment(df, exp_pref, col):
 
 
 def renaming_columns(df, rename_cols, outname):
+    """
+    Rename TMT columns by experiment with validation and empty column removal.
+
+    Args:
+        df (DataFrame): Data frame with TMT columns and 'Experiment' column
+        rename_cols (dict): Nested dict {experiment: {old_col: new_col}}
+        outname (str): Output file prefix
+
+    Returns:
+        DataFrame: Data frame with renamed TMT columns
+        Writes '{outname}_formatted_PSMs.matrix_w_re-declared_channels.tsv'
+
+    Raises:
+        SystemExit: If the target columns are not empty or naming conflicts exist
+    """
+
     print('rename columns has been requested as follows:\n', rename_cols,
            sep=' ', end='\n', file=sys.stdout, flush=True)
     tmt_cols = [col for col in df.columns.to_list() if
@@ -359,7 +653,7 @@ def renaming_columns(df, rename_cols, outname):
             nsdf = sdf[~sdf['Experiment'].isin(exps)].copy(deep=True)
             # force to drop if entire column has '' == bug in PD3.1
             for col in tmt_cols:
-                nsdf[col].replace('', np.nan, inplace=True)
+                nsdf[col] = nsdf[col].replace('', np.nan)
             nsdf.dropna(axis=1, how='all', inplace=True)
         else:
             nsdf = sdf[sdf['Experiment'].isin(exps)].copy(deep=True)
@@ -396,12 +690,33 @@ def renaming_columns(df, rename_cols, outname):
 
 
 def modifications_checkup(df):
+    """
+    Check if TMT modifications are present in the 'Modifications' column.
+
+    Args:
+        df (DataFrame): Data frame with 'Modifications' column
+
+    Returns:
+        bool: True if TMT modifications are found, False otherwise
+    """
+
     terms = ['N-Term(TMTpro)', 'TMT']
     x= df['Modifications'].str.contains('|'.join(terms))
     modif = [i for i in set(x.tolist()) if i is True][0]
     return modif
 
 def compare_merge(df1, df2):
+    """
+    Merge DataFrames handling accession naming differences.
+
+    Args:
+        df1 (DataFrame): First dataframe with 'tmp' and 'Accession' columns
+        df2 (DataFrame): Second dataframe with an 'Accession_orig' column
+
+    Returns:
+        DataFrame: Merged dataframe with the unified Accession column
+    """
+
     merged = pd.merge(df1.loc[:, ['tmp', 'Accession']],
                       df2, left_on='tmp', right_on='Accession_orig',
                       how='outer')
@@ -411,43 +726,112 @@ def compare_merge(df1, df2):
     merged.drop(['tmp', 'Accession_orig'], axis=1, inplace=True)
     return merged
 
+def marker_intersect(df1, df2, ftype):
+    """
+    Find the intersection of known marker accessions between two DataFrames.
+
+    Args:
+        df1 (DataFrame): Primary data frame with 'Accession' column
+        df2 (DataFrame): Markers dataframe with 'marker' and 'Accession' columns
+        ftype (str): File type description for error messages
+
+    Returns:
+        tuple: (missing_accessions_list, intersection_set)
+
+    Raises:
+        SystemExit: If markers are missing from the proteomics file
+    """
+
+    df1_accs = list(set(df1['Accession'].to_list()))
+    known_markers = df2[df2['marker'] != "unknown"].copy()
+    df2_accs = known_markers['Accession'].to_list()
+    intersection = set(df1_accs).intersection(df2_accs)
+    if len(intersection) != len(known_markers['Accession'].to_list()):
+        missing_acc = []
+        for acc in df2_accs:
+            if acc not in df1_accs:
+                missing_acc.append(acc)
+        print(f'The following {ftype}s are not present in proteomics file:'
+              f'{missing_acc}\n. Exiting program ...')
+        sys.exit(-1)
+    else:
+        missing_acc = []
+    return missing_acc, intersection
+
 
 def accesion_checkup(df1, df2, ftype='marker'):
-    df1_accs = list(set(df1['Accession'].to_list()))
-    df2_accs = df2['Accession'].to_list()
-    intersection = set(df1_accs).intersection(df2_accs)
-    missing_acc = [v for v in df1_accs if v not in df2_accs]
-    # accessions and not accession-psm:
-    if intersection:
-        if missing_acc and ftype != 'accessory file':
-            print('There following accessions are missing from '
-                  f'{ftype}:\n', '\n'.join(missing_acc),
-                  sep=' ', end='\n', file=sys.stdout, flush=True)
-            if ftype == 'marker':
-                print('Exiting program...',
+    """
+    Validate and harmonize accession formats between two DataFrames.
+
+    Handles both simple accessions and 'accession@psm' format. Merges
+    DataFrames adjusting for format differences. With 'accession@psm' keys
+    and ftype 'marker', a marker row keyed 'accession@psm' matches the
+    identical key; any other marker row matches every key of its accession,
+    and a key matched both ways takes the 'accession@psm' row. The number of
+    marker accessions absent from df1 is printed.
+
+    Args:
+        df1 (DataFrame): Primary data frame with 'Accession' column
+        df2 (DataFrame): Secondary data frame with 'Accession' column
+        ftype (str): File type ('marker', 'accessory file', etc.)
+
+    Returns:
+        DataFrame or None: Merged/adjusted df2 or None if validation fails
+        Writes a debug file if the accession intersection fails
+    Raises:
+        SystemExit: If no intersection is found between accessions
+
+    """
+
+    # check accession format
+    df1_accs = [i for i in df1['Accession'].to_list() if '@' in i ]
+
+    if not df1_accs: # format is not accession@psm
+        if ftype == 'marker':
+            missing_acc, intersection = marker_intersect(df1, df2, ftype)
+        else:
+            df1_accs = list(set(df1['Accession'].to_list()))
+            df2_accs = df2['Accession'].to_list()
+            intersection = set(df1_accs).intersection(df2_accs)
+            missing_acc = [v for v in df1_accs if v not in df2_accs]
+
+        if intersection:
+            if missing_acc and ftype != 'accessory file':
+                print('There following accessions are missing from '
+                      f'{ftype}:\n', '\n'.join(missing_acc),
                       sep=' ', end='\n', file=sys.stdout, flush=True)
-                sys.exit(-1)
-        return df2
+            return df2
     else:
-        # checking if accessions are accession-psm
-        df1['tmp'] = df1['Accession'].apply(lambda x: x[0: x.rfind('_')])
+        # accessions are accession@psm
+        if ftype == 'marker':
+            # a marker row keyed 'protein@sequence' matches that peptide key
+            # exactly; any other row gives its marker to every peptide of the
+            # protein (the key part before the last '@'). The exact row wins.
+            pairs = pd.DataFrame({'Accession': df1['Accession'].to_numpy()})
+            pairs['tmp'] = pairs['Accession'].str.rsplit('@', n=1).str[0]
+            exact_row = df2['Accession'].astype(str).str.contains('@', regex=False)
+            exact, by_protein = df2[exact_row], df2[~exact_row]
+            matched = pd.merge(pairs, by_protein.rename(columns={'Accession': 'tmp'}),
+                               on='tmp').drop(columns='tmp')
+            matched = matched[~matched['Accession'].isin(exact['Accession'])]
+            markers = pd.concat([exact, matched], ignore_index=True)
+            absent = ((set(exact['Accession']) - set(pairs['Accession'])) |
+                      (set(by_protein['Accession']) - set(pairs['tmp'])))
+            print(f'{len(absent)} of {df2["Accession"].nunique()} marker '
+                  f'accessions are absent from the data')
+            return markers
+        df1['tmp'] = df1['Accession'].apply(lambda x: x[0: x.rfind('@')])
         df1_accs = list(set(df1['tmp'].to_list()))
         df2_accs = df2['Accession'].to_list()
         intersection = set(df1_accs).intersection(df2_accs)
         df2.rename(columns={'Accession': 'Accession_orig'}, inplace=True)
         # merge dfs using new names and preserving original source name when nan
         if intersection:
-            if ftype == 'marker' and len(intersection) == len(df1_accs):
-                merged = compare_merge(df1.loc[:, ['tmp', 'Accession']], df2)
-                return merged
-            if ftype != 'marker':
-                if len(intersection) != len(df1_accs):
-                    print(f'There are accessions missing in the {ftype} file',
-                            sep=' ', end='\n', file=sys.stdout, flush=True)
-                merged = compare_merge(df1.loc[:, ['tmp', 'Accession']], df2)
-                return merged
-            else:
-                return None
+            if len(intersection) != len(df2_accs):
+                print(f'There are accessions missing in the {ftype} file',
+                        sep=' ', end='\n', file=sys.stdout, flush=True)
+            merged = compare_merge(df1.loc[:, ['tmp', 'Accession']], df2)
+            return merged
         else:  # accessions between df1 and df2 does not intersect
             print('There is no intersection between the two compared dfs')
             print('saving compared dfs for debugging.\nExiting program...',
@@ -460,6 +844,30 @@ def accesion_checkup(df1, df2, ftype='marker'):
 
 def psm_matrix_prep(filein, outname, exp_pref, rename_cols, args,
                     usecol, verbose):
+    """
+    Prepare and format PSM matrix from raw proteomics data.
+
+    Standardizes column names, assigns experiments, validates TMT modifications,
+    replaces zeros with NA, and optionally renames channels.
+
+    Args:
+        filein (str): Input PSM file path
+        outname (str): Output file prefix
+        exp_pref (dict or list): Experiment name mapping
+        rename_cols (dict or None): Channel renaming specification
+        args (dict): Command-line arguments to log
+        usecol (str): Column for experiment inference
+        verbose (bool): Enable verbose output
+
+    Returns:
+        DataFrame: Formatted PSM matrix
+        Writes formatted PSM file and command line parameters
+
+    Raises:
+        SystemExit: If the file is unreadable, no TMT modifications, or column issues
+
+    """
+
     # dtype for each column is automatically recognized
     try:
         df = pd.read_csv(filein, sep='\t', header=0, engine='python',
@@ -490,7 +898,7 @@ def psm_matrix_prep(filein, outname, exp_pref, rename_cols, args,
     #   --- if 0 in TMT replace for np.NA ---   #
     scol = [col for col in df.columns.to_list() if col.startswith('TMT')]
     df[scol] = df.loc[:, scol].replace(0, np.nan)
-    ndf = experiment_assigment(df, exp_pref, usecol)
+    ndf = experiment_assignment(df, exp_pref, usecol)
     if rename_cols is not None:
         _ = channel_exist(df, rename_cols)
 
@@ -512,6 +920,24 @@ def psm_matrix_prep(filein, outname, exp_pref, rename_cols, args,
 
 
 def phenodata_prep(filein, outname, args, verbosity):
+    """
+    Prepare and standardize the phenotype/metadata file.
+
+    Args:
+        filein (str): Input phenotype data file path
+        outname (str): Output file prefix
+        args (dict): Command-line arguments
+        verbosity (bool): Enable verbose output
+
+    Returns:
+        DataFrame: Formatted phenotype dataframe
+        Writes '{outname}_formatted_phenodata.tsv' and command parameters
+
+    Raises:
+        SystemExit: If required columns are missing
+
+    """
+
     df = pd.read_csv(filein, sep=r'\t|\,', header=0, engine='python',
                      na_values=['NA', ''])
     df.columns = df.columns.str.replace('[ |.]', '.', regex=True)
@@ -543,6 +969,22 @@ def phenodata_prep(filein, outname, args, verbosity):
 
 
 def proteins_prep(filein, file_out, search_engine, args, verbosity):
+    """
+    Extract and format relevant protein-level information.
+
+    Args:
+        filein (str): Input protein data file path
+        file_out (str): Output file prefix
+        search_engine (str): Search engine name for column selection
+        args (dict): Command-line arguments
+        verbosity (bool): Enable verbose output
+
+    Returns:
+        DataFrame: Formatted protein dataframe with selected columns
+        Writes '{file_out}_formatted_protein_data.tsv' and command parameters
+
+    """
+
     df = pd.read_csv(filein, sep='\t', header=0, dtype='object', na_values=['<NA>', ''])
     df.columns = df.columns.str.replace('[ |-]', '.', regex=True)
     df = df.convert_dtypes()
@@ -577,6 +1019,17 @@ def proteins_prep(filein, file_out, search_engine, args, verbosity):
 
 #  ---  nan values ---   #
 def nan(df, cols):
+    """
+    Calculate missing value statistics per protein group and peptide.
+
+    Args:
+        df (DataFrame): Data frame with TMT columns and grouping columns
+        cols (list): TMT column names to analyze
+
+    Returns:
+        DataFrame: Input df with added missing value statistics columns
+    """
+
     na = 'Number.of.Missing.Values'
     s1 = '.per.Protein.Group'
     s2 = '.per.Peptide'
@@ -604,6 +1057,20 @@ def nan(df, cols):
 
 
 def channel_exist(df, declared_experiments):
+    """
+    Validate that declared TMT channels exist in dataframe.
+
+    Args:
+        df (DataFrame): Data frame with TMT columns
+        declared_experiments (dict or None): {experiment: {channels}} mapping
+
+    Returns:
+        bool or dict: True if valid, input dict if None
+
+    Raises:
+        SystemExit: If declared channels are not found in dataframe
+    """
+
     print('the following experiments will have at least one channel renamed:\n',
           '\n'.join(declared_experiments),
           sep=' ', end='\n', file=sys.stdout, flush=True)
@@ -626,6 +1093,17 @@ def channel_exist(df, declared_experiments):
 # --- merging tool  ---   #
 
 def marker_id(df1, df2):
+    """
+    Harmonize marker column names between two DataFrames.
+
+    Args:
+        df1 (DataFrame): First dataframe
+        df2 (DataFrame): Second dataframe
+
+    Returns:
+        tuple: (df1, df2) with harmonized marker columns
+    """
+
     df1_marker = list(set(df1['marker'].to_list()))
     marker = df2.filter(regex=re.compile('marker',
                                          re.IGNORECASE)).columns.to_list()
@@ -639,6 +1117,19 @@ def marker_id(df1, df2):
 
 
 def files_to_merge(filein):
+    """
+    Load and validate the merging file containing an `Accession` column.
+
+    Args:
+        filein (str or None): File path to load
+
+    Returns:
+        DataFrame: Loaded dataframe or empty DataFrame if None
+
+    Raises:
+        SystemExit: If the file lacks an 'Accession' column
+    """
+
     if filein is not None:
         df = pd.read_csv(filein, sep='\t', header=0, dtype=object)
     else:
@@ -651,10 +1142,20 @@ def files_to_merge(filein):
 
 
 def info_merger(odf1, idf2):
+    """
+    Merge two DataFrames on `Accession`, handling marker columns.
+
+    Args:
+        odf1 (DataFrame): First dataframe
+        idf2 (DataFrame): Second dataframe
+
+    Returns:
+        DataFrame: Left-merged dataframe
+    """
+
     if not odf1.empty and not idf2.empty:
         df1, df2 = marker_id(odf1, idf2)
-        _ = duplicated_columns(df1.columns.to_list(),
-                               df2.columns.to_list())
+        duplicated_columns(df1.columns.to_list(), df2.columns.to_list())
         mdf1 = pd.merge(df1, df2, on='Accession', how='left')
     else:
         mdf1 = odf1
@@ -662,6 +1163,16 @@ def info_merger(odf1, idf2):
 
 
 def eliminate_undesirable_cols(df):
+    """
+    Remove redundant index and duplicate calc.pI columns.
+
+    Args:
+        df (DataFrame): Input dataframe
+
+    Returns:
+        DataFrame: Cleaned dataframe without redundant columns
+    """
+
     base_drop = ['level_0', 'level0', 'index']
     pi = df.filter(regex=re.compile('calc.pI',
                                     re.IGNORECASE)).columns.to_list()
@@ -679,6 +1190,23 @@ def eliminate_undesirable_cols(df):
 
 
 def df_merger(main_input, mf1, af2, outname, verbosity):
+    """
+    Merges the main data with marker or accessory files.
+
+    Args:
+        main_input (str): Path to the main data file
+        mf1 (str): Path to markers file ('' if none)
+        af2 (str): Path to the additional features file
+        outname (str): Output file prefix
+        verbosity (bool): Enable verbose output
+
+    Returns:
+        DataFrame: Merged dataframe with all information
+
+    Side Effects:
+        Writes the merged TSV file to the current directory
+    """
+
     main_df = pd.read_csv(main_input, sep='\t', header=0, dtype=object)
     if mf1 != '':
         markers_df = files_to_merge(mf1)
@@ -703,6 +1231,7 @@ def df_merger(main_input, mf1, af2, outname, verbosity):
 
     # preparing output file
     dataset = list(set(final_df['Dataset'].to_list()))[0]
+    check_names([dataset], 'Dataset')
     if dataset not in os.path.splitext(outname)[0]:
         fname = f'{dataset}_{os.path.splitext(outname)[0]}'
     else:
@@ -716,6 +1245,20 @@ def df_merger(main_input, mf1, af2, outname, verbosity):
 
 
 def duplicated_columns(lst1, lst2):
+    """
+    Check for duplicated columns between two lists, excluding 'Accession'.
+
+    Args:
+        lst1 (list): First column list
+        lst2 (list): Second column list
+
+    Returns:
+        list or None: Non-Accession columns from lst2, or None
+
+    Raises:
+        SystemExit: If duplicates are found or Accession is missing from lst2
+    """
+
     shared = list(set(lst1).intersection(set(lst2)))
     if shared:
         if 'Accession' in shared:
@@ -728,6 +1271,9 @@ def duplicated_columns(lst1, lst2):
             else:
                 cols = lst2.remove('Accession')
                 return cols
+        else:
+            print('Error: Additional dataframe lacks the `Accession` column')
+            return None
     else:
         if lst2:
 
@@ -735,10 +1281,24 @@ def duplicated_columns(lst1, lst2):
                   sep=' ', end='\n', file=sys.stdout, flush=True)
             sys.exit(-1)
         else:
-            return
+            return None
 
 
 def basic_fig_parameters(df, x, y, size, color):
+    """
+    Create a basic plotly scatter plot with context-aware hover data.
+
+    Args:
+        df (DataFrame): Data for plotting
+        x (str): X-axis column name
+        y (str): Y-axis column name
+        size (str): Size column name
+        color (str): Color column name
+
+    Returns:
+        plotly.graph_objects.Figure: Configured scatter plot
+    """
+
     cols = df.columns.to_list()
     colin = ['marker', 'Annotation']
     ev = len(set(colin).intersection(set(cols)))
@@ -765,6 +1325,24 @@ def basic_fig_parameters(df, x, y, size, color):
 
 
 def figure_rendering(filein, x, y, size, color, dim, z='', verbosity=False):
+    """
+    Generate interactive 2D or 3D scatter plots with plotly.
+
+    Args:
+        filein (str): Input TSV file path
+        x (str): X-axis column
+        y (str): Y-axis column
+        size (str): Point size column
+        color (str): Point color column
+        dim (str): Dimension ('2D' or '3D')
+        z (str): Z-axis column (required for 3D)
+        verbosity (bool): Enable verbose output
+
+    Returns:
+        str: 'Done' upon completion
+        Writes HTML plot file(s); launches Dash app for 2D plots
+    """
+
     df = pd.read_csv(filein, sep='\t', header=0, engine='python',
                      encoding='utf-8')
     dim = dim.upper()
@@ -789,6 +1367,19 @@ def figure_rendering(filein, x, y, size, color, dim, z='', verbosity=False):
 
 
 def args_needed(args):
+    """
+    Validate required arguments for figure rendering.
+
+    Args:
+        args (dict): Arguments dictionary with axis and dimension keys
+
+    Returns:
+        None if validation passes
+
+    Raises:
+        SystemExit: If required arguments are missing or incomplete
+    """
+
     if args['figure_dimension'] is None:
         print('dimension was not declared, declare 2D or 3D',
                sep=' ', end='\n', file=sys.stdout, flush=True)
@@ -806,9 +1397,27 @@ def args_needed(args):
 
 
 def get_my_figure(df, x, y, size, color):
-    '''
-    adapted from https://dash.plotly.com/interactive-graphing
-    '''
+    """
+    Launch the interactive Dash web application for data exploration.
+
+    Creates an interactive scatter plot with hover, click, selection, and zoom
+    capabilities displayed in separate panels.
+
+    Args:
+        df (DataFrame): Data for plotting
+        x (str): X-axis column
+        y (str): Y-axis column
+        size (str): Point size column
+        color (str): Point color column
+
+    Returns:
+        plotly.graph_objects.Figure: The figure object
+        Launches Dash web server in debug mode
+
+    Note:
+        Adapted from https://dash.plotly.com/interactive-graphing
+    """
+
     external_stylesheets = ['https://codepen.io/chriddyp/pen/bWLwgP.css']
 
     app = Dash(__name__, external_stylesheets=external_stylesheets)
@@ -899,7 +1508,7 @@ def get_my_figure(df, x, y, size, color):
     def display_relayout_data(relayoutData):
         return json.dumps(relayoutData, indent=2)
 
-    app.run(debug=True)
+    app.run(debug=False)
     return fig
 
 
@@ -907,6 +1516,20 @@ def get_my_figure(df, x, y, size, color):
 
 
 def json_subset(df_in, json_entry):
+    """
+    Remove accessions listed in JSON file from dataframe.
+
+    Args:
+        df_in (str): Input TSV file path
+        json_entry (str): JSON file with points to exclude
+
+    Returns:
+        str: 'Done' upon completion
+
+    Side Effects:
+        Writes a curated TSV file excluding selected accessions
+    """
+
     df = pd.read_csv(df_in, sep='\t', header=0, engine='python',
                      encoding='utf-8')
     with open(json_entry) as f:
@@ -921,6 +1544,16 @@ def json_subset(df_in, json_entry):
 
 #   ---  Efficiency calculator   ---   #
 def preparing_df(odf):
+    """
+    Extract and parse modification information from PSM dataframe.
+
+    Args:
+        odf (DataFrame): PSM dataframe with Annotated.Sequence and Modifications
+
+    Returns:
+        DataFrame: Processed df with parsed modification columns
+    """
+
     # df.columns = df.columns.str.replace(' ', '.')
     ndf = odf.loc[:, ['Annotated.Sequence', 'Modifications', 'Experiment']]
     ndf['Annot.Seq'] = ndf['Annotated.Sequence'].str.extract(
@@ -936,12 +1569,32 @@ def preparing_df(odf):
 
 
 def estimate_modifications(ndf):
+    """
+    Calculate modification frequency and distribution statistics.
+
+    Args:
+        ndf (DataFrame): DataFrame from preparing_df()
+
+    Returns:
+        tuple: (common_modifications_df, modifications_per_psm_df)
+    """
+
     common_modifications = sort_modifications(ndf)
     modifications_per_psm = mods_per_psms(ndf)
     return common_modifications, modifications_per_psm
 
 
 def mods_per_psms(df):
+    """
+    Calculates the distribution of modifications per PSM with sequence statistics.
+
+    Args:
+        df (DataFrame): DataFrame with parsed modifications
+
+    Returns:
+        DataFrame: Indexed by mod count with counts, percentages, cumulative sums
+    """
+
     sdf = df[~df['Modif.unique'].isin(['No modification'])].copy(deep=True)
     sdf['seq.length'] = sdf['Annot.Seq'].apply(lambda x: len(x))
     sdf['mod.per.psm'] = sdf['Modif'].apply(lambda x: len(x))
@@ -959,6 +1612,16 @@ def mods_per_psms(df):
 
 
 def sort_modifications(df):
+    """
+    Rank modification combinations by frequency.
+
+    Args:
+        df (DataFrame): DataFrame with 'sorted.mod' column
+
+    Returns:
+        DataFrame: Modification combinations ranked by frequency
+    """
+
     df['sorted.mod'] = df['Modif.unique'].apply(lambda x: ', '.join(
         sorted(x)) if isinstance(x, list) else 'No modification')
     sdf = df[~df['sorted.mod'].isin(['No modification'])]
@@ -974,6 +1637,17 @@ def sort_modifications(df):
 
 
 def calculating_efficiency(df, exp):
+    """
+    Calculates TMT labeling efficiency per modification type.
+
+    Args:
+        df (DataFrame): Prepared PSM dataframe
+        exp (str): Experiment name
+
+    Returns:
+        DataFrame: Efficiency statistics per modification
+    """
+
     modifications = df['Modif.unique'].explode().tolist()
     aa_df = aa_modifications(df, modifications)
     dic = {}
@@ -1001,7 +1675,7 @@ def calculating_efficiency(df, exp):
                                                             'PSMs')].index[0]
     merged.loc[i, 'Total.psms.with.aa'] = merged.loc[all_psms, 'count']
     merged.loc[i, '% efficiency'] = merged.loc[i, 'modif.freq']
-    merged.fillna('', inplace=True)
+    merged = merged.fillna('')
     # modifications sorting
     mods = merged['modification'].to_list()
 
@@ -1018,6 +1692,17 @@ def calculating_efficiency(df, exp):
 
 
 def aa_modifications(df, modifications):
+    """
+    Count PSMs containing modified amino acids.
+
+    Args:
+        df (DataFrame): DataFrame with 'Annot.Seq' column
+        modifications (list): List of modification names
+
+    Returns:
+        DataFrame: Count of PSMs containing each modifiable AA
+    """
+
     exceptions = ['No modification', 'N-Term(TMTpro)', 'N-Term(TMTplex)']
     unique_mods = [mod.replace(')', '').split('(')
                    for mod in set(modifications) if mod not in exceptions]
@@ -1037,6 +1722,18 @@ def aa_modifications(df, modifications):
 
 
 def ecalculator(odf, bname):
+    """
+    Generate TMT labeling efficiency reports per experiment.
+
+    Args:
+        odf (DataFrame): PSM dataframe
+        bname (str): Base name for output files
+
+    Returns:
+        str: 'Done' upon completion
+        Creates Excel files with efficiency sheets per experiment
+    """
+
     psm_df = odf.copy(deep=True).reset_index()
     idf = preparing_df(psm_df)
     for exp, group in idf.groupby('Experiment'):
@@ -1054,132 +1751,230 @@ def ecalculator(odf, bname):
 #   ---  shared clusters identification   ---   #
 
 
-def write_to_excel(dfs_dic, outname):
-    with pd.ExcelWriter(f'{outname}.xlsx') as out:
-        for key, df in dfs_dic.items():
-            df.to_excel(out, sheet_name=key)
-    return 'Done'
+# def write_to_excel(dfs_dic, outname):
+#     """
+#     Write a dictionary of DataFrames to a multi-sheet Excel file.
+#
+#     Args:
+#         dfs_dic (dict): {sheet_name: DataFrame} mapping
+#         outname (str): Output filename without extension
+#
+#     Returns:
+#         str: 'Done' upon completion
+#     """
+#
+#     with pd.ExcelWriter(f'{outname}.xlsx') as out:
+#         for key, df in dfs_dic.items():
+#             df.to_excel(out, sheet_name=key)
+#     return 'Done'
 
 
-def clusters_to_dic(odf, label):
-    df = odf.copy(deep=True)
-    metric = label.split('_')[-2]
-    dic = {}
-    for clst, group in df.groupby(label):
-        if 'unknown' not in clst:
-            key = f'{clst}_{metric[:3]}'.replace('cluster', 'clst')
-            dic[key] = group['Accession'].to_list()
-    return dic
+# def clusters_to_dic(odf, label):
+#     """
+#        Convert cluster labels to a dictionary of accession lists.
+#
+#        Args:
+#            odf (DataFrame): Dataframe with cluster labels and Accession
+#            label (str): Cluster label column name
+#
+#        Returns:
+#            dict: {cluster_name: [accessions]} mapping
+#        """
+#
+#     df = odf.copy(deep=True)
+#     metric = label.split('_')[-2]
+#     dic = {}
+#     for clst, group in df.groupby(label):
+#         if 'unknown' not in clst:
+#             key = f'{clst}_{metric[:3]}'.replace('cluster', 'clst')
+#             dic[key] = group['Accession'].to_list()
+#     return dic
 
 
-def clst_intersections(dic1, dic2, out):
-    dfs_collection = []
-    combinations = list(product(list(dic1.keys()), list(dic2.keys())))
-    dic1.update(dic2)
-    for combination in combinations:
-        a, b = sorted(combination)
-        intersects = list(set(dic1[a]).intersection(set(dic1[b])))
-        d = {'Accession': intersects,
-             'clst_size': [int(len(intersects)) for i in
-                           range(len(intersects))],
-             'clst1': [a for i in range(len(intersects))],
-             'clst2': [b for i in range(len(intersects))],
-             'new_clst': [(a, b) for i in range(len(intersects))],
-             f'shared_cluster.{out}': [f'{a}-{b}' for i
-                                       in range(len(intersects))]}
-        df = pd.DataFrame(d)
-        if not df.empty:
-            dfs_collection.append(df)
-    fdf = pd.concat(dfs_collection)
-    sort_by_acc = sorting_clusters(fdf, 'clst_size', 'Accession')
-    tracked_df = tracker_dic(sort_by_acc, out)
-    return tracked_df
+# def clst_intersections(dic1, dic2, out):
+#     """
+#     Find intersecting proteins between all cluster pairs across two methods.
+#
+#     Args:
+#         dic1 (dict): First clustering {cluster: [accessions]}
+#         dic2 (dict): Second clustering {cluster: [accessions]}
+#         out (str): Output identifier
+#
+#     Returns:
+#         DataFrame: Shared cluster assignments with accessions
+#     """
+#
+#     dfs_collection = []
+#     combinations = list(product(list(dic1.keys()), list(dic2.keys())))
+#     dic1.update(dic2)
+#     for combination in combinations:
+#         a, b = sorted(combination)
+#         intersects = list(set(dic1[a]).intersection(set(dic1[b])))
+#         d = {'Accession': intersects,
+#              'clst_size': [int(len(intersects)) for i in
+#                            range(len(intersects))],
+#              'clst1': [a for i in range(len(intersects))],
+#              'clst2': [b for i in range(len(intersects))],
+#              'new_clst': [(a, b) for i in range(len(intersects))],
+#              f'shared_cluster.{out}': [f'{a}-{b}' for i
+#                                        in range(len(intersects))]}
+#         df = pd.DataFrame(d)
+#         if not df.empty:
+#             dfs_collection.append(df)
+#     fdf = pd.concat(dfs_collection)
+#     sort_by_acc = sorting_clusters(fdf, 'clst_size', 'Accession')
+#     tracked_df = tracker_dic(sort_by_acc, out)
+#     return tracked_df
+
+#
+# def tracker_dic(df, out):
+#     """
+#     Track largest cluster intersections and filter redundant assignments.
+#
+#     Args:
+#         df (DataFrame): Cluster intersection dataframe
+#         out (str): Output identifier
+#
+#     Returns:
+#         DataFrame: Filtered assignments keeping largest intersections
+#     """
+#
+#     tracker = {}
+#     for g, sdf in df.groupby(['clst1', 'clst2'], as_index=False):
+#         size = list(set(sdf['clst_size']))[0]
+#         clst1, clst2 = list(set(sdf['clst1']))[0], list(set(sdf['clst2']))[0]
+#         if clst1 not in tracker.keys():
+#             tracker[clst1] = [(clst1, clst2, size)]
+#         else:
+#             if size >= tracker[clst1][0][-1]:
+#                 tracker.update({clst1: [(clst1, clst2, size)]})
+#         if clst2 not in tracker.keys():
+#             tracker[clst2] = [(clst1, clst2, size)]
+#         else:
+#             if size >= tracker[clst2][0][-1]:
+#                 tracker.update({clst2: [(clst1, clst2, size)]})
+#     allowed_keys = []
+#     for k in tracker.keys():
+#         v = tracker[k][0][:2]
+#         if not v in allowed_keys:
+#             allowed_keys.append(v)
+#     ndf = df.loc[df['new_clst'].isin(allowed_keys)]
+#     ndf = ndf.loc[:, ['Accession', f'shared_cluster.{out}']]
+#     return ndf
 
 
-def tracker_dic(df, out):
-    tracker = {}
-    for g, sdf in df.groupby(['clst1', 'clst2'], as_index=False):
-        size = list(set(sdf['clst_size']))[0]
-        clst1, clst2 = list(set(sdf['clst1']))[0], list(set(sdf['clst2']))[0]
-        if clst1 not in tracker.keys():
-            tracker[clst1] = [(clst1, clst2, size)]
-        else:
-            if size >= tracker[clst1][0][-1]:
-                tracker.update({clst1: [(clst1, clst2, size)]})
-        if clst2 not in tracker.keys():
-            tracker[clst2] = [(clst1, clst2, size)]
-        else:
-            if size >= tracker[clst2][0][-1]:
-                tracker.update({clst2: [(clst1, clst2, size)]})
-    allowed_keys = []
-    for k in tracker.keys():
-        v = tracker[k][0][:2]
-        if not v in allowed_keys:
-            allowed_keys.append(v)
-    ndf = df.loc[df['new_clst'].isin(allowed_keys)]
-    ndf = ndf.loc[:, ['Accession', f'shared_cluster.{out}']]
-    return ndf
+# def sorting_clusters(df, col1, col2):
+#     """
+#     Sort clusters by size and keep top assignment per accession.
+#
+#     Args:
+#         df (DataFrame): Cluster dataframe
+#         col1 (str): Cluster size column
+#         col2 (str): Accession column
+#
+#     Returns:
+#         DataFrame: Top cluster assignment per accession
+#     """
+#
+#     df.sort_values(col1, ascending=False, inplace=True)
+#     best_dfs = []
+#     for acc, sdf in df.groupby(col2, as_index=False):
+#         best_dfs.append(sdf.head(1))
+#     clst_df = pd.concat(best_dfs)
+#     return clst_df
 
 
-def sorting_clusters(df, col1, col2):
-    df.sort_values(col1, ascending=False, inplace=True)
-    best_dfs = []
-    for acc, sdf in df.groupby(col2, as_index=False):
-        best_dfs.append(sdf.head(1))
-    clst_df = pd.concat(best_dfs)
-    return clst_df
+# def get_shared_clusters(odf, label1, label2, out):
+#     """
+#     Identify shared protein clusters between two clustering methods.
+#
+#     Args:
+#         odf (DataFrame): Data with multiple cluster label columns
+#         label1 (str): First cluster column name
+#         label2 (str): Second cluster column name
+#         out (str): Output identifier
+#
+#     Returns:
+#         tuple: (merged_df_with_shared_clusters, shared_clusters_df)
+#     """
+#
+#     df = odf.copy(deep=True)
+#     if 'level_0' in df.columns.to_list():
+#         del df['level_0']
+#     df.reset_index(inplace=True)
+#     cls1 = clusters_to_dic(df, label1)
+#     cls2 = clusters_to_dic(df, label2)
+#     clst_df = clst_intersections(cls1, cls2, out)
+#     merged = pd.merge(df, clst_df, on='Accession', how='left')
+#     columns = ['Dataset', 'Accession', 'calc.pI',
+#                'Number.of.PSMs.per.Protein.Group']
+#     merged_columns = merged.columns.to_list()
+#     inters = set(merged_columns).intersection(columns)
+#     if inters and len(inters) == len(columns):
+#         indexes = zip(merged['Dataset'], merged['Accession'],
+#                       merged['calc.pI'],
+#                       merged['Number.of.PSMs.per.Protein.Group'])
+#         merged.index = pd.MultiIndex.from_tuples(indexes, names=columns)
+#         for i in columns:
+#             del merged[i]
+#         return merged, clst_df
+#     else:
+#         return merged, clst_df
 
 
-def get_shared_clusters(odf, label1, label2, out):
-    df = odf.copy(deep=True)
-    if 'level_0' in df.columns.to_list():
-        del df['level_0']
-    df.reset_index(inplace=True)
-    cls1 = clusters_to_dic(df, label1)
-    cls2 = clusters_to_dic(df, label2)
-    clst_df = clst_intersections(cls1, cls2, out)
-    merged = pd.merge(df, clst_df, on='Accession', how='left')
-    columns = ['Dataset', 'Accession', 'calc.pI',
-               'Number.of.PSMs.per.Protein.Group']
-    merged_columns = merged.columns.to_list()
-    inters = set(merged_columns).intersection(columns)
-    if inters and len(inters) == len(columns):
-        indexes = zip(merged['Dataset'], merged['Accession'],
-                      merged['calc.pI'],
-                      merged['Number.of.PSMs.per.Protein.Group'])
-        merged.index = pd.MultiIndex.from_tuples(indexes, names=columns)
-        for i in columns:
-            del merged[i]
-        return merged, clst_df
-    else:
-        return merged, clst_df
-
-
-def clusters_across_datasets(dfs_list):
-    starter = [dfs_list[0]]
-    to_add = dfs_list[1:]
-    counter = -1
-    for dfin in to_add:
-        counter += 1
-        cols = starter[counter].filter(regex=r'^shared_cluster'
-                                       ).columns.to_list()
-        if len(cols) > 1:
-            col1 = cols[-1]
-        else:
-            col1 = cols[0]
-        merged = pd.merge(starter[counter], dfin, on='Accession', how='outer')
-        col2 = dfin.filter(regex=r'^shared_cluster'
-                           ).columns.to_list()[0]
-        suffix = f'{col1}+{col2}'.replace('shared_cluster.', '')
-        ndf, pdf = get_shared_clusters(merged, col1, col2, suffix)
-        starter.append(ndf)
-    all_shared_clsts = starter[-1]
-    outname = 'Shared_clusters_across_dataset_comparisons.tsv'
-    all_shared_clsts.to_csv(f'{outname}', sep='\t', index=False)
-    return all_shared_clsts
+# def clusters_across_datasets(dfs_list):
+#     """
+#     Progressively find shared clusters across multiple datasets.
+#
+#     Args:
+#         dfs_list (list): List of DataFrames with shared_cluster columns
+#
+#     Returns:
+#         DataFrame: Aggregated shared clusters across all comparisons
+#
+#     Side Effects:
+#         Writes 'Shared_clusters_across_dataset_comparisons.tsv'
+#     """
+#
+#     starter = [dfs_list[0]]
+#     to_add = dfs_list[1:]
+#     counter = -1
+#     for dfin in to_add:
+#         counter += 1
+#         cols = starter[counter].filter(regex=r'^shared_cluster'
+#                                        ).columns.to_list()
+#         if len(cols) > 1:
+#             col1 = cols[-1]
+#         else:
+#             col1 = cols[0]
+#         merged = pd.merge(starter[counter], dfin, on='Accession', how='outer')
+#         col2 = dfin.filter(regex=r'^shared_cluster'
+#                            ).columns.to_list()[0]
+#         suffix = f'{col1}+{col2}'.replace('shared_cluster.', '')
+#         ndf, pdf = get_shared_clusters(merged, col1, col2, suffix)
+#         starter.append(ndf)
+#     all_shared_clsts = starter[-1]
+#     outname = 'Shared_clusters_across_dataset_comparisons.tsv'
+#     all_shared_clsts.to_csv(f'{outname}', sep='\t', index=False)
+#     return all_shared_clsts
 
 
 def write_mydf(dfs_list, outname, hdbscan, cutoff, accessory_file):
+    """
+    Merge prediction DataFrames, compute consensus, and integrate accessory files.
+
+    Args:
+        dfs_list (list): List of prediction DataFrames with 'Accession' column
+        outname (str): Output file suffix
+        hdbscan (bool): Include HDBSCAN predictions
+        cutoff (str): Probability cutoff for TAGM predictions
+        accessory_file (DataFrame or other): Additional data to merge
+
+    Returns:
+        DataFrame: Final merged dataframe with consensus predictions
+        Writes a 'Final_df{dataset}.{outname}.Supervised.ML.tsv' if applicable
+    """
+
     df = reduce(lambda left, right: pd.merge(left, right,
                                              on='Accession',
                                              how='left'), dfs_list)
@@ -1221,6 +2016,19 @@ def write_mydf(dfs_list, outname, hdbscan, cutoff, accessory_file):
 
 
 def common_prediction(df, cols, hdbscan=False, cutoff=''):
+    """
+    Calculate consensus predictions across multiple ML methods.
+
+    Args:
+        df (DataFrame): Data with prediction columns
+        cols (list): Prediction column names
+        hdbscan (bool): Include HDBSCAN in consensus
+        cutoff (str): TAGM cutoff threshold
+
+    Returns:
+        DataFrame: Input df with consensus prediction columns added
+    """
+
     ndf = df.copy(deep=True)
     all_cols = ndf.columns.to_list()
 
@@ -1255,6 +2063,19 @@ def common_prediction(df, cols, hdbscan=False, cutoff=''):
 
 
 def find_common_terms_by_accession(df, columns, min_occurrences, exclude=''):
+    """
+    Find compartment predictions supported by a minimum number of methods.
+
+    Args:
+        df (DataFrame): Indexed by Accession containing columns with predictions
+        columns (list): Column names to check for consensus
+        min_occurrences (int): Minimum support required
+        exclude (str): Method to exclude from analysis (e.g., 'SVM')
+
+    Returns:
+        DataFrame: Accessions with consensus predictions and support counts
+    """
+
     results= []
     # Iterate through each row
     if exclude == '':
@@ -1296,6 +2117,19 @@ def find_common_terms_by_accession(df, columns, min_occurrences, exclude=''):
 
 
 def experiments_exist(df1, df2, df1_type, df2_type):
+    """
+    Validate experiment names match between two DataFrames.
+
+    Args:
+        df1 (DataFrame): First dataframe with 'Experiment' column
+        df2 (DataFrame): Second dataframe with 'Experiment' column
+        df1_type (str): Description of the first dataframe
+        df2_type (str): Description of the second dataframe
+
+    Raises:
+        SystemExit: If experiment names don't match
+    """
+
     if not df2.empty:
         df1_exps = list(df1['Experiment'].unique())
         df2_exps = list(df2['Experiment'].unique())
@@ -1313,6 +2147,17 @@ def experiments_exist(df1, df2, df1_type, df2_type):
 
 
 def tmt_sorted_df(df, tmt_channels):
+    """
+    Reorder DataFrame columns with TMT channels sorted by predefined order.
+
+    Args:
+        df (DataFrame): Dataframe with TMT columns (format: LABEL.EXPERIMENT)
+        tmt_channels (list): Ordered list of TMT channel names
+
+    Returns:
+        DataFrame: Dataframe with columns reordered
+    """
+
     df_cols = df.columns.tolist()
     tmt_cols = list(df.filter(regex=r'^TMT.*\d+').columns)
     remaining_cols = [col for col in df_cols if col not in tmt_cols] # ordered
@@ -1323,7 +2168,7 @@ def tmt_sorted_df(df, tmt_channels):
             col_by_exp[exp] = [label]
         else:
             col_by_exp[exp].append(label)
-    # sorting according to pre-set channel order
+    # sorting tmt according to pre-set channel order
     new_order = []
     for exp in col_by_exp.keys():
         for label in tmt_channels:
@@ -1336,202 +2181,312 @@ def tmt_sorted_df(df, tmt_channels):
     sorted_df = df[ordered_cols]
     return sorted_df
 
+#
+# def filter_non_numeric(df, dataset):
+#     """
+#     Validate dataframe contains numeric columns.
+#
+#     Args:
+#         df (DataFrame): Data frame to validate
+#         dataset (str): Dataset name for error message
+#
+#     Raises:
+#         SystemExit: If no numeric columns found
+#     """
+#
+#     # Filter out non-numeric columns and ensure all data is numeric
+#     numeric_cols = df.select_dtypes(include=[np.number]).columns
+#
+#     if len(numeric_cols) == 0:
+#         print(f"No numeric columns found in dataset {dataset}. "
+#               f"Ensure the df dbtype of individual and merged df are "
+#               f"float64.\nExiting program...",
+#                 sep=' ', end='\n', file=sys.stdout, flush=True)
+#         sys.exit(-1)
 
-def filter_non_numeric(df, dataset):
-    # Filter out non-numeric columns and ensure all data is numeric
-    numeric_cols = df.select_dtypes(include=[np.number]).columns
+# def optimize_thresholds(y_true, y_prob, pred_type):
+#     """
+#     Find optimal prediction thresholds using ROC and precision-recall curves.
+#
+#     Combines Youden's J statistic (ROC) and weighted precision-recall to
+#     determine optimal thresholds per class. Thresholds are relaxed by 10%.
+#
+#     IMPORTANT: Use only on training/validation data, never on test data to avoid data
+#     leakage!
+#
+#     Args:
+#         y_true (array): True labels (1D or one-hot encoded)
+#         y_prob (array): Predicted probabilities (n_samples, n_classes)
+#         pred_type (str): Prediction type identifier
+#
+#     Returns:
+#         dict: Contains:
+#             - 'y_pred_adjusted.threshold': Predictions with optimized thresholds
+#             - '{pred_type}.thresholds': Original and relaxed threshold dataframes
+#             - 'relaxed thresholds': Array of 10% relaxed thresholds
+#             - 'metrics': Precision, recall, F1 per class
+#     """
+#     print(f"** WARNING: Optimizing thresholds on TRAINING data only!")
+#     print(f"These thresholds will be applied to test data for final evaluation.")
+#
+#     n_classes = y_prob.shape[1]
+#     thresholds = np.zeros((n_classes,))
+#     precision = np.zeros((n_classes,))
+#     recall = np.zeros((n_classes,))
+#     f1 = np.zeros((n_classes,))
+#     dic = {}
+#     dic2 = {}
+#     # Convert 1D array to one-hot encoded format if needed
+#     if y_true.ndim == 1:
+#         y_true = one_dim_2_hot_encoded(y_true=y_true, y_prob=y_prob)
+#
+#     for i in range(n_classes):
+#         # obtaining threshold with roc curve
+#         fpr, tpr, thresholds_roc = roc_curve(y_true[:, i], y_prob[:, i])
+#         j_statistic = tpr - fpr
+#         best_roc_threshold_idx = np.argmax(j_statistic)
+#         best_roc_threshold = thresholds_roc[best_roc_threshold_idx]
+#         # obtaining threshold with precision-recall pairs
+#         precision_i, recall_i, thresholds_prec = precision_recall_curve(y_true[:, i],
+#                                                                         y_prob[:, i])
+#         # adjust the threshold to give more weight to precision or recall
+#         # if recall is higher, then false negatives are minimized at the expense
+#         # of potentially lower precision:
+#         best_prec_threshold_idx = np.argmax(0.6*precision_i[:-1] +
+#                                             0.4*recall_i[:-1])
+#         best_prec_threshold = thresholds_prec[best_prec_threshold_idx]
+#
+#         # use combined approach to find optimal threshold:
+#         thresholds[i] = (best_roc_threshold + best_prec_threshold) / 2
+#         y_pred_roc = (y_prob[:, i] >= thresholds[i]).astype(int)
+#         dic2[i] = list(y_pred_roc)
+#         precision[i] = precision_score(y_true[:, i],
+#                                        y_pred_roc,
+#                                        average='binary',
+#                                        zero_division=0)
+#         recall[i] = recall_score(y_true[:, i],
+#                                  y_pred_roc,
+#                                  average='binary',
+#                                  zero_division=0)
+#         f1[i] = f1_score(y_true[:, i],
+#                          y_pred_roc,
+#                          average='binary',
+#                          zero_division=0)
+#         dic[i]= {'precision': precision[i],
+#                  'recall': recall[i],
+#                  'f1-score': f1[i]}
+#     my_metrics = pd.DataFrame.from_dict(dic, orient='index')
+#     # relax thresholds by 10%
+#     orig_threshold_df = pd.DataFrame(thresholds, columns=['original threshold'])
+#     relaxed_thresholds = thresholds * 0.9
+#     relaxed_threshold_df = pd.DataFrame(relaxed_thresholds,
+#                                      columns=['10% relaxed threshold'])
+#
+#     cat = pd.concat([orig_threshold_df, relaxed_threshold_df], axis=1).T
+#
+#     # y_pred adjusted with thresholds
+#     y_pred_adj_df = pd.DataFrame(dic2)
+#     return {'y_pred_adjusted.threshold': y_pred_adj_df ,
+#             f'{pred_type}.thresholds': cat,
+#             'relaxed thresholds': relaxed_thresholds,
+#             'metrics':my_metrics}
 
-    if len(numeric_cols) == 0:
-        print(f"No numeric columns found in dataset {dataset}. "
-              f"Ensure the df dbtype of individual and merged df are "
-              f"float64.\nExiting program...",
-                sep=' ', end='\n', file=sys.stdout, flush=True)
-        sys.exit(-1)
+# def predict_n_apply_thresholds(X_data, thresholds, model):
+#     """
+#     Generate predictions with custom probability thresholds.
+#
+#     Args:
+#         X_data (array): Feature matrix for prediction
+#         thresholds (array): Threshold values per class
+#         model (estimator): Trained model with predict_proba method
+#
+#     Returns:
+#         dict: {'y_prob': probability_array, 'y_pred': binary_predictions}
+#     """
+#
+#     # a runtime warning is triggered here when an entry has no prediction at all
+#     # this is handled by catching the warning but fillna with 0 later in the df
+#     with warnings.catch_warnings():
+#         warnings.filterwarnings(action='ignore',
+#                                 category=RuntimeWarning,
+#                                 message='invalid value encountered in divide')
+#         y_prob = model.predict_proba(X_data)
+#     y_pred = (y_prob >= thresholds).astype(int)
+#     return {'y_prob':y_prob, 'y_pred':y_pred}
 
-def optimize_thresholds(y_true, y_prob, pred_type):
-    '''
-    Find optimal thresholds using Youden's J statistic and precision.
-    IMPORTANT: This function should ONLY be called on validation data,
-    NEVER on test data to avoid data leakage!
-    '''
-    print(f"** WARNING: Optimizing thresholds on TRAINING data only!")
-    print(f"These thresholds will be applied to test data for final evaluation.")
-
-    n_classes = y_prob.shape[1]
-    thresholds = np.zeros((n_classes,))
-    precision = np.zeros((n_classes,))
-    recall = np.zeros((n_classes,))
-    f1 = np.zeros((n_classes,))
-    dic = {}
-    dic2 = {}
-    # Convert 1D array to one-hot encoded format if needed
-    if y_true.ndim == 1:
-        y_true = one_dim_2_hot_encoded(y_true=y_true, y_prob=y_prob)
-
-    for i in range(n_classes):
-        # obtaining threshold with roc curve
-        fpr, tpr, thresholds_roc = roc_curve(y_true[:, i], y_prob[:, i])
-        j_statistic = tpr - fpr
-        best_roc_threshold_idx = np.argmax(j_statistic)
-        best_roc_threshold = thresholds_roc[best_roc_threshold_idx]
-        # obtaining threshold with precision-recall pairs
-        precision_i, recall_i, thresholds_prec = precision_recall_curve(y_true[:, i],
-                                                                        y_prob[:, i])
-        # adjust the threshold to give more weight to precision or recall
-        # if recall is higher, then false negatives are minimized at the expense
-        # of potentially lower precision:
-        best_prec_threshold_idx = np.argmax(0.6*precision_i[:-1] +
-                                            0.4*recall_i[:-1])
-        best_prec_threshold = thresholds_prec[best_prec_threshold_idx]
-
-        # use combined approach to find optimal threshold:
-        thresholds[i] = (best_roc_threshold + best_prec_threshold) / 2
-        y_pred_roc = (y_prob[:, i] >= thresholds[i]).astype(int)
-        dic2[i] = list(y_pred_roc)
-        precision[i] = precision_score(y_true[:, i],
-                                       y_pred_roc,
-                                       average='binary',
-                                       zero_division=0)
-        recall[i] = recall_score(y_true[:, i],
-                                 y_pred_roc,
-                                 average='binary',
-                                 zero_division=0)
-        f1[i] = f1_score(y_true[:, i],
-                         y_pred_roc,
-                         average='binary',
-                         zero_division=0)
-        dic[i]= {'precision': precision[i],
-                 'recall': recall[i],
-                 'f1-score': f1[i]}
-    my_metrics = pd.DataFrame.from_dict(dic, orient='index')
-    # relax thresholds by 10%
-    orig_threshold_df = pd.DataFrame(thresholds, columns=['original threshold'])
-    relaxed_thresholds = thresholds * 0.9
-    relaxed_threshold_df = pd.DataFrame(relaxed_thresholds,
-                                     columns=['10% relaxed threshold'])
-
-    cat = pd.concat([orig_threshold_df, relaxed_threshold_df], axis=1).T
-
-    # y_pred adjusted with thresholds
-    y_pred_adj_df = pd.DataFrame(dic2)
-    return {'y_pred_adjusted.threshold': y_pred_adj_df ,
-            f'{pred_type}.thresholds': cat,
-            'relaxed thresholds': relaxed_thresholds,
-            'metrics':my_metrics}
-
-def predict_n_apply_thresholds(X_data, thresholds, model):
-    # a runtime warning is triggered here when an entry has no prediction at all
-    # this is handled by catching the warning but fillna with 0 later in the df
-    with warnings.catch_warnings():
-        warnings.filterwarnings(action='ignore',
-                                category=RuntimeWarning,
-                                message='invalid value encountered in divide')
-        y_prob = model.predict_proba(X_data)
-    y_pred = (y_prob >= thresholds).astype(int)
-    return {'y_prob':y_prob, 'y_pred':y_pred}
-
-def one_dim_2_hot_encoded(y_true, y_prob):
-    n_classes = y_prob.shape[1]  # Get number of classes from probability matrix
-    y_true_onehot = np.zeros((len(y_true), n_classes))
-    for i in range(len(y_true)):
-        y_true_onehot[i, y_true[i]] = 1
-    y_true = y_true_onehot
-    return y_true
-
-
-def format_report(classif_report, inv_markers):
-    if isinstance(classif_report, pd.DataFrame):
-        classif_report = classif_report.reset_index(
-            ).rename(columns={'index': 'marker'})
-        classif_report['marker'] = classif_report[
-            'marker'].map(lambda x: inv_markers.get(x, x))
-        acc_df = classif_report
-    else:
-        rep = {'macro avg': 'macro_avg', 'weighted avg': 'weighted_avg',
-               'micro avg': 'micro_avg', 'samples avg': 'samples_avg'}
-        rep = dict((re.escape(k), v) for k, v in rep.items())
-        pattern = re.compile("|".join(rep.keys()))
-        class_report = pattern.sub(lambda m: rep[re.escape(m.group(0))],
-                                   classif_report)
-        cr = class_report.split('\n')[2:-1]
-        compartments = [line.split(' ') for line in cr
-                        if not line.startswith('\n')]
-        dic = {}
-        for lista in compartments:
-            values = [value.strip() for value in lista if value != '']
-            if values:
-                key = convert_if_numeric(values[0])
-                if values[0] != 'accuracy':
-                    dic[key] = [float(i) for i in values[1:]]
-                else:
-                    dic[key] = [' ', ' '] + [float(i) for i in values[1:]]
-        acc_df = pd.DataFrame.from_dict(dic)
-        acc_df = acc_df.T
-        acc_df.rename(columns={0:'Precision', 1: 'Recall',
-                               2: 'F1-score', 3: 'Support'}, inplace=True)
-        acc_df.reset_index(inplace=True)
-        acc_df.rename(columns={'index': 'marker'}, inplace=True)
-        acc_df['marker'] = acc_df['marker'].map(lambda x:
-                                                     inv_markers.get(x, x))
-    return acc_df
-
-
-def convert_if_numeric(x):
-    try:
-        return int(x)
-    except:
-        return str(x)
-
-
-def original_n_synthetic_markers(df, x_array, y_array, marker_dic, used_in):
-    # add labels to sets
-    y_df = pd.DataFrame(y_array, dtype=int, columns=['marker'])
-    y_df['compartment'] = y_df['marker'].map(lambda x: marker_dic.get(x, x))
-    # add y labels to x array
-    x_df = pd.DataFrame(x_array)
-    x_df['marker'] = y_df['marker'].to_list()
-    x_df['compartment'] = y_df['compartment'].to_list()
-    x_df['Accession'] = [f'SM-{x}' for x in range(x_df.shape[0])]
-
-    # Note: df contains original accessions only, not SM accessions
-    # create single markers df.
-    # for compatibility: move marker to compartment and add encoded marker
-    df = df.copy(deep=True)
-    df.rename(columns={'marker': 'compartment'}, inplace=True)
-    dir_dic = {v:k for k, v in marker_dic.items()}
-    df['marker'] = df['compartment'].map(lambda x: dir_dic.get(x, x))
-    #
-    cat = pd.concat([df, x_df])
-    cat = cat.copy(deep=True)
-    cat.set_index('Accession', inplace=True)
-
-    sep_markers = deduplicate_keeping_indices(cat, df['Accession'].to_list())
-    sep_markers['used in'] = used_in
-    accessions = [acc for acc in sep_markers['Accession'].to_list() if not
-                  acc.startswith('SM-')]
-    return {'segregated markers': sep_markers, 'accessions': accessions}
+# def one_dim_2_hot_encoded(y_true, y_prob):
+#     """
+#     Convert 1D label array to one-hot encoded format.
+#
+#     Args:
+#         y_true (array): 1D array of class labels
+#         y_prob (array): Probability matrix to infer the number of classes
+#
+#     Returns:
+#         array: One-hot encoded labels (n_samples, n_classes)
+#     """
+#
+#     n_classes = y_prob.shape[1]  # Get the number of classes from probability matrix
+#     y_true_onehot = np.zeros((len(y_true), n_classes))
+#     for i in range(len(y_true)):
+#         y_true_onehot[i, y_true[i]] = 1
+#     y_true = y_true_onehot
+#     return y_true
 
 
-def deduplicate_keeping_indices(df, indices_to_keep):
-    df = df.copy(deep=True)
-    # get duplicates
-    duplicates = df.duplicated(subset=df.columns.tolist(), keep=False)
-    df['is_duplicate'] = duplicates
-    dfd = df[duplicates]
-    # get synthetic marker duplicate index names
-    sm_duplicates = dfd[~dfd.index.isin(indices_to_keep)]
-    # keep only non-duplicates sm
-    df_sm = df[~df.index.isin(sm_duplicates.index.to_list() + indices_to_keep)]
-    # from duplicates keep only those with index names present in
-    # indices_to_keep Note: not all indexes are present in indices_to_keep
-    dfd = dfd[dfd.index.isin(indices_to_keep)]
-    # concatenate all non duplicate entries
-    df_filtered_final = pd.concat([dfd, df_sm])
-    del df_filtered_final ['is_duplicate']
-    return df_filtered_final.reset_index()
+# def format_report(classif_report, inv_markers):
+#     """
+#     Format classification report string or DataFrame with marker names.
+#
+#     Args:
+#         classif_report (str or DataFrame): sklearn classification report
+#         inv_markers (dict): Mapping of numeric labels to marker names
+#
+#     Returns:
+#         DataFrame: Formatted report with columns: marker, Precision, Recall,
+#                   F1-score, Support
+#     """
+#
+#     if isinstance(classif_report, pd.DataFrame):
+#         classif_report = classif_report.reset_index(
+#             ).rename(columns={'index': 'marker'})
+#         classif_report['marker'] = classif_report[
+#             'marker'].map(lambda x: inv_markers.get(x, x))
+#         acc_df = classif_report
+#     else:
+#         rep = {'macro avg': 'macro_avg', 'weighted avg': 'weighted_avg',
+#                'micro avg': 'micro_avg', 'samples avg': 'samples_avg'}
+#         rep = dict((re.escape(k), v) for k, v in rep.items())
+#         pattern = re.compile("|".join(rep.keys()))
+#         class_report = pattern.sub(lambda m: rep[re.escape(m.group(0))],
+#                                    classif_report)
+#         cr = class_report.split('\n')[2:-1]
+#         compartments = [line.split(' ') for line in cr
+#                         if not line.startswith('\n')]
+#         dic = {}
+#         for lista in compartments:
+#             values = [value.strip() for value in lista if value != '']
+#             if values:
+#                 key = convert_if_numeric(values[0])
+#                 if values[0] != 'accuracy':
+#                     dic[key] = [float(i) for i in values[1:]]
+#                 else:
+#                     dic[key] = [' ', ' '] + [float(i) for i in values[1:]]
+#         acc_df = pd.DataFrame.from_dict(dic)
+#         acc_df = acc_df.T
+#         acc_df.rename(columns={0:'Precision', 1: 'Recall',
+#                                2: 'F1-score', 3: 'Support'}, inplace=True)
+#         acc_df.reset_index(inplace=True)
+#         acc_df.rename(columns={'index': 'marker'}, inplace=True)
+#         acc_df['marker'] = acc_df['marker'].map(lambda x:
+#                                                      inv_markers.get(x, x))
+#     return acc_df
+
+
+# def convert_if_numeric(x):
+#     """
+#     Convert value to int if possible, otherwise return as string.
+#
+#     Args:
+#         x: Value to convert
+#
+#     Returns:
+#         int or str: Converted value
+#     """
+#
+#     try:
+#         return int(x)
+#     except:
+#         return str(x)
+
+
+# def original_n_synthetic_markers(df, x_array, y_array, marker_dic, used_in):
+#     """
+#     Combine original markers with synthetic markers from data augmentation.
+#
+#     Args:
+#         df (DataFrame): Original marker proteins
+#         x_array (array): Synthetic features
+#         y_array (array): Synthetic labels
+#         marker_dic (dict): {encoded_label: compartment_name} mapping
+#         used_in (str): Usage description (e.g., 'training', 'calibration')
+#
+#     Returns:
+#         dict: Contains:
+#             - 'segregated markers': Combined original and synthetic markers
+#             - 'accessions': List of original (non-synthetic) accessions
+#     """
+#
+#     # add labels to sets
+#     y_df = pd.DataFrame(y_array, dtype=int, columns=['marker'])
+#     y_df['compartment'] = y_df['marker'].map(lambda x: marker_dic.get(x, x))
+#     # add y labels to x array
+#     x_df = pd.DataFrame(x_array)
+#     x_df['marker'] = y_df['marker'].to_list()
+#     x_df['compartment'] = y_df['compartment'].to_list()
+#     x_df['Accession'] = [f'SM-{x}' for x in range(x_df.shape[0])]
+#
+#     # Note: df contains original accessions only, not SM accessions
+#     # create single markers df.
+#     # for compatibility: move marker to compartment and add encoded marker
+#     df = df.copy(deep=True)
+#     df.rename(columns={'marker': 'compartment'}, inplace=True)
+#     dir_dic = {v:k for k, v in marker_dic.items()}
+#     df['marker'] = df['compartment'].map(lambda x: dir_dic.get(x, x))
+#     #
+#     cat = pd.concat([df, x_df])
+#     cat = cat.copy(deep=True)
+#     cat.set_index('Accession', inplace=True)
+#
+#     sep_markers = deduplicate_keeping_indices(cat, df['Accession'].to_list())
+#     sep_markers['used in'] = used_in
+#     accessions = [acc for acc in sep_markers['Accession'].to_list() if not
+#                   acc.startswith('SM-')]
+#     return {'segregated markers': sep_markers, 'accessions': accessions}
+
+#
+# def deduplicate_keeping_indices(df, indices_to_keep):
+#     """
+#     Remove duplicate rows preferring specified index values.
+#
+#     Args:
+#         df (DataFrame): Input dataframe with potential duplicates
+#         indices_to_keep (list): Index values to preserve in case of duplicates
+#
+#     Returns:
+#         DataFrame: Deduplicated dataframe with reset index
+#     """
+#
+#     df = df.copy(deep=True)
+#     # get duplicates
+#     duplicates = df.duplicated(subset=df.columns.tolist(), keep=False)
+#     df['is_duplicate'] = duplicates
+#     dfd = df[duplicates]
+#     # get synthetic marker duplicate index names
+#     sm_duplicates = dfd[~dfd.index.isin(indices_to_keep)]
+#     # keep only non-duplicates sm
+#     df_sm = df[~df.index.isin(sm_duplicates.index.to_list() + indices_to_keep)]
+#     # from duplicates keep only those with index names present in
+#     # indices_to_keep Note: not all indexes are present in indices_to_keep
+#     dfd = dfd[dfd.index.isin(indices_to_keep)]
+#     # concatenate all non duplicate entries
+#     df_filtered_final = pd.concat([dfd, df_sm])
+#     del df_filtered_final ['is_duplicate']
+#     return df_filtered_final.reset_index()
 
 
 def parameters_of_interest(searched_parameters, estimated_parameters):
+    """
+    Extract the subset of hyperparameters from grid search results.
+
+    Args:
+        searched_parameters (dict): Parameters searched in grid/random search
+        estimated_parameters (estimator): Fitted grid/random search object
+
+    Returns:
+        dict: {parameter_name: [best_value]} for searched parameters
+    """
+
     full_params = estimated_parameters.best_estimator_.get_params()
     best_params = {}
     for k in searched_parameters.keys():
@@ -1547,6 +2502,16 @@ def parameters_of_interest(searched_parameters, estimated_parameters):
     return best_params
 
 def format_elapsed_time(seconds):
+    """
+    Format elapsed time in HH:MM:SS.ss format.
+
+    Args:
+        seconds (float): Elapsed time in seconds
+
+    Returns:
+        str: Formatted time string (e.g., '02:34:15.42')
+    """
+
     hours = int(seconds // 3600)
     minutes = int((seconds % 3600) // 60)
     seconds = seconds % 60

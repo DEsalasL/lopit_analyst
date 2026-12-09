@@ -3,6 +3,7 @@ import re
 import gc
 import sys
 import lopit_utils
+import numpy as np
 import pandas as pd
 from venn import venn as venny
 from scipy.stats import gmean
@@ -11,6 +12,17 @@ import matplotlib
 matplotlib.use('Agg')  # Use non-GUI backend
 import matplotlib.pyplot as plt
 from sklearn.impute import KNNImputer
+
+"""
+Missing value imputation, normalization, and PSM aggregation for LOPIT data.
+
+This module implements a comprehensive data processing workflow including:
+- MinDet and KNN imputation for missing TMT reporter ion values
+- Peptide amount and loading corrections
+- Internal reference scaling (IRS) for multi-plex experiments
+- PSM-to-protein aggregation via median summarization
+- Venn diagram generation and diagnostic boxplots
+"""
 
 
 channels = ['TMT126',
@@ -23,6 +35,21 @@ channels = ['TMT126',
 #   ---  missing values imputation  ---   ###
 
 def imputeMinDet(odf, q, cols):
+    """
+    Impute missing TMT values using the minimum detection (MinDet) method.
+
+    The quantiles are taken from all PSMs of one experiment, without labels
+    and before any train/test split, so the imputation is transductive.
+
+    Args:
+        odf (DataFrame): PSM data with TMT quantification columns
+        q (float): Quantile value for imputation (typically 0.01)
+        cols (list): TMT channel names to impute
+
+    Returns:
+        DataFrame: Data with missing values imputed using quantile-based replacement
+    """
+
     gdf = odf.copy(deep=True)
     gdf.set_index(['PSMs.Peptide.ID', 'Sum.TMT.Abundance'], inplace=True)
     print('Imputing missing values with MinDet on channels', cols)
@@ -46,6 +73,22 @@ def imputeMinDet(odf, q, cols):
 
 
 def imputeknn(df, cols, k, exp):
+    """
+    Impute missing TMT values using the K-Nearest Neighbors method.
+
+    The imputer is fitted on all PSMs of one experiment, without labels and
+    before any train/test split, so the imputation is transductive.
+
+    Args:
+        df (DataFrame): PSM data with TMT quantification columns
+        cols (list): TMT channel names to impute
+        k (int): Number of neighbors for KNN imputation
+        exp (str): Experiment name
+
+    Returns:
+        DataFrame: Data with KNN-imputed values
+    """
+
     print('Imputing missing values with knn on channels ', cols)
     gdf = df.copy(deep=True)
     subdfcols = list(gdf.filter(regex=r'^TMT.*\d+').columns)
@@ -85,11 +128,24 @@ def imputeknn(df, cols, k, exp):
 
 
 def compare_df(df1, df2, cols, exp, verbosity):
+    """
+    Compare two dataframes and report differences in specified columns.
+
+    Args:
+        df1 (DataFrame): First dataframe to compare
+        df2 (DataFrame): Second dataframe to compare
+        cols (list): Column names to include in comparison
+        exp (str): Experiment name for output file naming
+        verbosity (bool): Whether to write differences to file
+
+    Returns:
+        str: Status message 'Done'
+    """
     ndf1 = df1.loc[:, cols].copy(deep=True)
     ndf1.set_index('PSMs.Peptide.ID', inplace=True)
     ndf2 = df2.loc[:, cols].copy(deep=True)
     ndf2.set_index('PSMs.Peptide.ID', inplace=True)
-    imp = ndf1.compare(ndf2)
+    imp = ndf1.compare(ndf2.loc[ndf1.index])
     if verbosity:
         imp.to_csv(f'Diff.imputation{exp}.tsv', sep='\t', index=True)
     return 'Done'
@@ -98,8 +154,18 @@ def compare_df(df1, df2, cols, exp, verbosity):
 #   ---  Data normalization   ---   ###
 
 
-
 def corr_by_peptide_amount(df1, df2):
+    """
+    Correct TMT intensities by peptide amount per channel.
+
+    Args:
+        df1 (DataFrame): PSM data with TMT quantification
+        df2 (DataFrame): Phenodata with 'Peptide.amount' per Tag and Experiment
+
+    Returns:
+        DataFrame: TMT intensities corrected by a peptide amount ratio
+    """
+
     new = df1.copy(deep=True)
     sel = list(new.filter(regex='^TMT').columns)
     exps = new['Experiment'].unique().tolist()
@@ -128,6 +194,16 @@ def corr_by_peptide_amount(df1, df2):
 
 
 def corr_by_peptide_loading(df):
+    """
+    Correct TMT intensities by sample loading per experiment.
+
+    Args:
+        df (DataFrame): PSM data with TMT quantification
+
+    Returns:
+        DataFrame: TMT intensities corrected by loading normalization
+    """
+
     new = df.copy(deep=True)
     cols = list(new.filter(regex='^TMT').columns)
     slice = new.loc[:, ['Experiment'] + cols]
@@ -142,6 +218,16 @@ def corr_by_peptide_loading(df):
 
 
 def normalization(df):
+    """
+    Normalize TMT intensities by dividing by total abundance per PSM.
+
+    Args:
+        df (DataFrame): PSM data with TMT quantification
+
+    Returns:
+        DataFrame: Normalized TMT intensities (sum to 1 per PSM)
+    """
+
     cols = list(df.filter(regex='^TMT').columns)
     new = df.copy(deep=True)
     new['Sum.TMT.Abundance'] = new.loc[:, cols].sum(axis=1)
@@ -153,6 +239,17 @@ def normalization(df):
 
 
 def read_prot_class(filein, search_engine):
+    """
+    Read protein classification file and retain specific metadata columns.
+
+    Args:
+        filein (str): Path to the protein classification file
+        search_engine (str): Search engine name (e.g., 'Mascot', 'Sequest.HT')
+
+    Returns:
+        DataFrame: Protein metadata with selected columns
+    """
+
     df = pd.read_csv(filein, sep='\t', header=0, dtype='object',
                      na_values=['<NA>', ''])
     df.columns = df.columns.str.replace('[ |-]', '.', regex=True)
@@ -178,6 +275,15 @@ def read_prot_class(filein, search_engine):
 
 
 def flatten(x):
+    """
+    Flatten a list of strings into unique elements and count.
+
+    Args:
+        x (iterable): Collection of strings to flatten
+
+    Returns:
+        tuple: (count, joined_string) of unique elements
+    """
     try:
         lval = list(set([e.strip() for i in x for e in i.split(' ')]))
         val = '; '.join(lval)
@@ -188,6 +294,16 @@ def flatten(x):
 
 
 def flatten_colnames(df):
+    """
+    Flatten MultiIndex column names in aggregated dataframe.
+
+    Args:
+        df (DataFrame): DataFrame with MultiIndex columns
+
+    Returns:
+        DataFrame: DataFrame with flattened column names
+    """
+
     fun = '<lambda>'
     tmt = {k: k[0] for k in df.columns.to_list() if k[0].startswith('TMT')}
     gp = {k: k[0] for k in df.columns.to_list() if k[0].endswith('Group')}
@@ -205,6 +321,19 @@ def flatten_colnames(df):
 
 
 def aggregation_split(df, col1, col2, verbosity):
+    """
+    Split aggregated tuple columns into separate count and value columns.
+
+    Args:
+        df (DataFrame): Aggregated dataframe with tuple columns
+        col1 (str): First column name to split
+        col2 (str): Second column name to split
+        verbosity (bool): Whether to write an intermediate file
+
+    Returns:
+        DataFrame: DataFrame with split columns
+    """
+
     df[['Number.of.Proteins', col1]] = pd.DataFrame(df[col1].tolist(),
                                                     index=df.index)
     df[['Number.of.Peptides', col2]] = pd.DataFrame(df[col2].tolist(),
@@ -217,6 +346,19 @@ def aggregation_split(df, col1, col2, verbosity):
 
 
 def aggregation(df, dfprot, taginf, verbosity):
+    """
+    Aggregate PSMs to protein level via median summarization.
+
+    Args:
+        df (DataFrame): PSM-level data with TMT quantification
+        dfprot (DataFrame): Protein-level metadata
+        taginf (DataFrame): Tag information for plotting
+        verbosity (bool): Whether to write intermediate files
+
+    Returns:
+        DataFrame: Protein-level aggregated and renormalized data
+    """
+
     #   ---  columns to retain   ---   #
     regcol = df.filter(regex='.per.Protein.Group').columns.to_list()
     tmt = df.filter(regex='^TMT').columns.to_list()
@@ -262,24 +404,68 @@ def aggregation(df, dfprot, taginf, verbosity):
     return renormalized
 
 
-def merge_and_irs(exp, df_list, verbosity):
+def merge_and_irs(exp, df_list, verbosity, bridge='TMT131C'):
+    """
+    Merge two plex dataframes and apply IRS correction.
+
+    Args:
+        exp (str): Experiment name
+        df_list (list): List of two DataFrames to merge
+        verbosity (bool): Whether to write an intermediate file
+        bridge (str): Bridge channel shared by both plexes
+
+    Returns:
+        DataFrame: Merged and IRS-corrected dataframe
+    """
+
+    # every column of a plex carries its suffix (see catch_uncommon_ends)
+    suffixes = [df.filter(regex='^TMT').columns[0].rsplit('.', 1)[1]
+                for df in df_list]
+    plexes = [df[f'Experiment.{suffix}'].iat[0]
+              for df, suffix in zip(df_list, suffixes)]
+    for df, other, plex, other_plex in zip(df_list, df_list[::-1], plexes,
+                                           plexes[::-1]):
+        absent = (~df['Accession'].isin(other['Accession'])).sum()
+        print(f'{exp}: {absent} of {len(df)} rows of plex {plex} '
+              f'({absent / len(df):.1%}) are absent from plex {other_plex} '
+              f'and are dropped')
     #  --- plex aggregation by psms   #
     merged_dup = df_list[0].merge(df_list[1], left_on='Accession',
                                   right_on='Accession', how='inner')
-    merged = merged_dup.T.drop_duplicates().T
-    bridge_cols = merged.filter(regex='^TMT131C').columns.to_list()
+    # collapse a metadata field the two plexes repeat with equal values;
+    # quantitative columns, and different fields that happen to hold the
+    # same values, are kept
+    quant = merged_dup.filter(
+        regex='^TMT|^Number.of.PSMs.per.Protein.Group').columns
+    meta = merged_dup.drop(columns=quant).T
+    meta['field'] = [col.rsplit('.', 1)[0] for col in meta.index]
+    merged = merged_dup.drop(columns=meta.index[meta.duplicated()]).T.T
+    bridge_cols = [f'{bridge}.{suffix}' for suffix in suffixes]
     tmt = [col for col in merged.filter(regex='^TMT').columns.to_list()
            if col not in bridge_cols]
     #  --- irs correction   ---   #
-    irs_df = internal_reference_scaling(merged, tmt, bridge_cols)
+    irs_df = internal_reference_scaling(exp, merged, tmt, bridge_cols)
     irs_df['Experiment'] = exp
     if verbosity:
         irs_df.to_csv(f'irs_corrected_{exp}.tsv', sep='\t', index=True)
     return irs_df
 
 
-def reconstitute_plexes(exp, dfs_list, verbosity):
-    irs_df = merge_and_irs(exp, dfs_list, verbosity)
+def reconstitute_plexes(exp, dfs_list, verbosity, bridge='TMT131C'):
+    """
+    Reconstitute multiple plexes into a single experiment dataframe.
+
+    Args:
+        exp (str): Experiment name
+        dfs_list (list): List of DataFrames to reconstitute
+        verbosity (bool): Whether to write an intermediate file
+        bridge (str): Bridge channel shared by both plexes
+
+    Returns:
+        DataFrame: Reconstituted dataframe with sorted TMT channels
+    """
+
+    irs_df = merge_and_irs(exp, dfs_list, verbosity, bridge=bridge)
     toadd = irs_df.filter(regex='PSMs.per.Protein.Group').columns.to_list()
     newcol = 'Number.of.PSMs.per.Protein.Group'
     irs_df[newcol] = irs_df.loc[:, toadd].sum(axis=1)
@@ -295,6 +481,16 @@ def reconstitute_plexes(exp, dfs_list, verbosity):
 
 
 def new_heads(no_tmt_cols):
+    """
+    Generate new column headers by removing duplicate suffixes.
+
+    Args:
+        no_tmt_cols (list): List of non-TMT column names
+
+    Returns:
+        dict: Mapping from old to new column names
+    """
+
     names = {}
     for col in no_tmt_cols:
         ncol = '.'.join(col.split('.')[:-1])
@@ -307,7 +503,33 @@ def new_heads(no_tmt_cols):
             if len(names[k]) == 1}
 
 
-def internal_reference_scaling(df, tmt_cols, bridge_cols):  # hard coded
+def internal_reference_scaling(exp, df, tmt_cols, bridge_cols):
+    """
+    Apply internal reference scaling (IRS) to the interlaced TMT experiments.
+
+    Each row of a plex is multiplied by the geometric mean of the two bridge
+    values divided by that plex's own bridge value. This assumes the bridge
+    channel of each plex holds the same pooled reference, so the bridge ratio
+    estimates only the technical bias between plexes. Rows present in only
+    one plex were dropped by the merge, and factors for rows with little
+    evidence (few PSMs, low bridge intensity) are noisy. A plex with a
+    non-finite factor keeps its unscaled values in that row (combine_first).
+    A missing bridge value makes the geometric mean NaN, so both plexes stay
+    unscaled; a zero bridge makes it 0, so the other plex's values become 0.
+    Both cases are counted in the printed report of each plex.
+
+    Args:
+        exp (str): Experiment name, used in the printed report
+        df (DataFrame): Merged plex data with TMT quantification
+        tmt_cols (list): TMT channel names (excluding bridge channels)
+        bridge_cols (list): Bridge column of each plex, named
+            '{channel}.{suffix}' with suffixes ending in 1 and 2
+
+    Returns:
+        DataFrame: IRS-corrected TMT intensities with bridge channels removed,
+            each row renormalized to sum to 1 across both plexes
+    """
+
     # testcols = tmt_cols[:4]
     cols_1 = [col for col in tmt_cols if col.endswith('1')
               and col not in bridge_cols]
@@ -315,10 +537,30 @@ def internal_reference_scaling(df, tmt_cols, bridge_cols):  # hard coded
               and col not in bridge_cols]
     df_copy = df.copy(deep=True).set_index('Accession')
     new_df = df_copy.loc[:, bridge_cols].astype('float')
-    new_df['geometric_mean'] = gmean(new_df, axis=1)
-    factors = ['irs_factor_1', 'irs_factor_2']
-    new_df[factors] = new_df.loc[:,  bridge_cols].apply(
+    new_df['geometric_mean'] = gmean(new_df[bridge_cols], axis=1)
+    ratios = new_df.loc[:, bridge_cols].apply(
                                 lambda x: new_df['geometric_mean'] / x)
+    # PSM counts per peptide repeat the protein's count, so only protein
+    # level rows can be flagged as resting on a single PSM
+    protein_level = not df_copy.index.str.contains('@', regex=False).any()
+    # each plex takes the factor of its own bridge, paired by the 1/2 ending
+    # of the suffix rather than by column order
+    for end in ('1', '2'):
+        own_bridge = next(col for col in bridge_cols if col.endswith(end))
+        suffix = own_bridge.rsplit('.', 1)[1]
+        factor = ratios[own_bridge]
+        new_df[f'irs_factor_{end}'] = factor
+        finite = np.isfinite(factor)
+        plex = df_copy[f'Experiment.{suffix}'].iat[0]
+        report = (f'{exp}: IRS factor for plex {plex}: min '
+                  f'{factor[finite].min():.4g}, max {factor[finite].max():.4g}; '
+                  f'{(~finite).sum()} rows with a non-finite factor (zero or '
+                  f'missing bridge value), {(factor == 0).sum()} rows with a '
+                  f'factor of 0 (zero bridge value in the other plex)')
+        if protein_level:
+            psms = df_copy[f'Number.of.PSMs.per.Protein.Group.{suffix}']
+            report += f'; {(psms == 1).sum()} rows from a single PSM'
+        print(report)
     # correction for odd fractions (1)
     irs_1 = df_copy.loc[:, cols_1].apply(lambda x: new_df['irs_factor_1'] * x)
     # correction for even fractions (2)
@@ -327,16 +569,33 @@ def internal_reference_scaling(df, tmt_cols, bridge_cols):  # hard coded
     merged = pd.merge(irs_1, irs_2, left_index=True,
                       right_index=True, how='inner')
     # updating original df --
-    updated = merged.combine_first(df_copy).reindex(df_copy.index)
+    # combine_first does not order columns the same way on every pandas version
+    updated = merged.combine_first(df_copy).reindex(
+        df_copy.index).sort_index(axis=1)
     # updated df and remove bridge columns ---
     cols = [col for col in updated.columns.tolist() if col not in bridge_cols]
-    updated_df = updated.loc[:, cols]
+    updated_df = updated.loc[:, cols].copy()
+    # IRS rescales each plex, so the joined profile no longer sums to 1 like
+    # the non-interlaced experiments it is later merged with
+    tmt = [col for col in cols if col.startswith('TMT')]
+    profile = updated_df[tmt].astype(float)
+    updated_df[tmt] = profile.div(profile.sum(axis=1), axis=0)
     no_tmt_cols = [col for col in cols if not col.startswith('TMT')]
     updated_df.rename(columns=new_heads(no_tmt_cols), inplace=True)
     return updated_df
 
 
 def label_names(labels_list):
+    """
+    Format experiment labels for Venn diagram display.
+
+    Args:
+        labels_list (list): List of experiment labels
+
+    Returns:
+        tuple: Formatted labels for display
+    """
+
     if len(labels_list) == 4:
         labs = sorted(labels_list)
         labs = ('_'.join(labs[0:2]), '_'.join(labs[2:]))
@@ -346,10 +605,24 @@ def label_names(labels_list):
 
 
 def venn(df):
-    labels = tuple(set(df.Experiment.tolist()))
+    """
+    Generate a Venn diagram showing protein overlap across experiments.
+
+    Peptide-level keys ('accession@sequence') are reduced to their protein
+    part, so the diagram counts proteins at both levels.
+
+    Args:
+        df (DataFrame): Protein data with Experiment and Accession columns
+
+    Returns:
+        str: Status message 'Done'
+    """
+
     exp_dics = {}
     for i, group in df.groupby('Experiment')['Accession']:
-        exp_dics[i] = set(group.tolist())
+        exp_dics[i] = {acc.rsplit('@', 1)[0] for acc in group}
+    # sorted so every run writes the same file name
+    labels = sorted(exp_dics)
     fig, ax = plt.subplots()  # Get the figure and axes objects
     venny(exp_dics, ax=ax)  # Pass the axes object to venn
 
@@ -364,6 +637,17 @@ def venn(df):
 
 
 def sorted_channels(current_tmtcols, other):
+    """
+    Sort TMT channel columns by experiment and channel order.
+
+    Args:
+        current_tmtcols (list): List of TMT column names
+        other (list): List of non-TMT column names
+
+    Returns:
+        list: Sorted column names (non-TMT first, then TMT by order)
+    """
+
     tmts = [tmt.split('.')[0] for tmt in current_tmtcols]
     exps = sorted(list(set([tmt.split('.')[-1] for tmt in current_tmtcols])))
     tmt_cols = []
@@ -377,6 +661,16 @@ def sorted_channels(current_tmtcols, other):
 
 
 def channels_by_exp(df):
+    """
+    Extract TMT channels present in each experiment.
+
+    Args:
+        df (DataFrame): Data with Experiment and TMT columns
+
+    Returns:
+        dict: Mapping from experiment name to the list of TMT channels
+    """
+
     exp_tmt = {}
     df_copy = df.copy(deep=True)
     for e, sdf in df_copy.groupby('Experiment', as_index=False):
@@ -386,6 +680,16 @@ def channels_by_exp(df):
 
 
 def check_key(k):
+    """
+    Parse experiment key into individual experiment names.
+
+    Args:
+        k (str): Experiment key (e.g., 'exp1-exp2' or 'exp1')
+
+    Returns:
+        list: List of experiment names
+    """
+
     if '-' in k:
         return list(set(k.split('-')))
     else:
@@ -393,6 +697,18 @@ def check_key(k):
 
 
 def declared_exp_tmt(imp, tmt_by_exp, method_name):
+    """
+    Expand compound experiment keys into individual experiment entries.
+
+    Args:
+        imp (dict or None): Imputation method mapping by experiment
+        tmt_by_exp (dict): Available TMT channels by experiment
+        method_name (str): Name of imputation method
+
+    Returns:
+        dict: Expanded mapping from experiment to imputation channels
+    """
+
     to_impute = {}
     if imp is not None:
         for k in imp.keys():
@@ -411,10 +727,31 @@ def declared_exp_tmt(imp, tmt_by_exp, method_name):
 
 
 def remainder_tmt(avail_tmt_exp, value_list):
+    """
+    Calculate TMT channels not specified in value list.
+
+    Args:
+        avail_tmt_exp (list): Available TMT channels for experiment
+        value_list (list): Already-assigned TMT channels
+
+    Returns:
+        list: Remaining TMT channels
+    """
+
     return list(set(avail_tmt_exp).difference(set(value_list)))
 
 
 def remove_empty_keys(dic):
+    """
+    Remove empty method assignments from the imputation parameter dictionary.
+
+    Args:
+        dic (dict): Nested dictionary of imputation parameters
+
+    Returns:
+        dict: Dictionary with empty entries removed
+    """
+
     new_dic = {}
     for k in dic.keys():
         if k not in new_dic.keys():
@@ -429,6 +766,17 @@ def remove_empty_keys(dic):
 
 
 def catch_missing_channels(dic, tot_chan):
+    """
+    Validate that all TMT channels have assigned imputation methods.
+
+    Args:
+        dic (dict): Imputation parameter dictionary
+        tot_chan (dict): All TMT channels by experiment
+
+    Returns:
+        dict: Validated imputation parameters
+    """
+
     exit_program = []
     all_params = remove_empty_keys(dic)
     for k in all_params.keys():
@@ -451,6 +799,20 @@ def catch_missing_channels(dic, tot_chan):
 
 def validate_imputation_params(tmt_by_exp, mnar_name, method1,
                                mar_name, method2):
+    """
+    Validate and construct a complete imputation parameter dictionary.
+
+    Args:
+        tmt_by_exp (dict): Available TMT channels by experiment
+        mnar_name (str): MNAR method name (typically 'MinDet')
+        method1 (dict): MNAR channel assignments by experiment
+        mar_name (str): MAR method name (typically 'knn')
+        method2 (dict): MAR channel assignments by experiment
+
+    Returns:
+        dict: Validated nested dict {exp: {method: [channels]}}
+    """
+
     dic = {}
     for k in tmt_by_exp.keys():
         if k not in dic.keys():
@@ -472,6 +834,18 @@ def validate_imputation_params(tmt_by_exp, mnar_name, method1,
 
 
 def imputation(odf, imp_params, verbosity):
+    """
+    Orchestrate missing value imputation using MinDet and KNN methods.
+
+    Args:
+        odf (DataFrame): PSM data with TMT quantification
+        imp_params (dict): Nested dict {exp: {'MinDet': [channels], 'knn': [channels]}}
+        verbosity (bool): Whether to write intermediate files
+
+    Returns:
+        DataFrame: Data with all missing values imputed
+    """
+
     sel_cols = ['Experiment'] + list(odf.filter(regex=r'^TMT.*\d+').columns)
     acc_info = odf.loc[:, ~odf.columns.isin(sel_cols)]
     dfs = []
@@ -523,6 +897,17 @@ def imputation(odf, imp_params, verbosity):
 
 
 def channel_exists(chan_by_exp, req_chan):
+    """
+    Verify that requested TMT channels exist in the data.
+
+    Args:
+        chan_by_exp (dict): Available TMT channels by experiment
+        req_chan (dict): Requested TMT channels for imputation
+
+    Returns:
+        str: Status message 'done' if validation passes
+    """
+
     print('Checking that requested channels exist in experiments')
     collect = {}
     req_chans = {k: req_chan[key] for key in req_chan.keys()
@@ -546,6 +931,20 @@ def channel_exists(chan_by_exp, req_chan):
 
 
 def param_verification(psms, chan_mnar, mnar, chan_mar, mar):
+    """
+    Verify and construct a complete imputation parameter dictionary.
+
+    Args:
+        psms (DataFrame): PSM data with experiments and TMT channels
+        chan_mnar (dict): MNAR channel assignments by experiment
+        mnar (str): MNAR method name
+        chan_mar (dict): MAR channel assignments by experiment
+        mar (str): MAR method name
+
+    Returns:
+        dict: Validated nested dict {exp: {method: [channels]}}
+    """
+
     print('Checking imputation parameters...')
     tmt_by_exp = channels_by_exp(psms)
     # verify if chan_nmar are exist in df
@@ -562,6 +961,21 @@ def param_verification(psms, chan_mnar, mnar, chan_mar, mar):
 
 
 def get_boxplot(df, taginf, outname, mytitle, psms=True, reconstituted=False):
+    """
+    Generate a boxplot for TMT abundance distributions.
+
+    Args:
+        df (DataFrame): Data with TMT quantification
+        taginf (DataFrame): Tag information for plotting
+        outname (str): Output file name prefix
+        mytitle (str): Plot title
+        psms (bool): Whether data is at PSM level
+        reconstituted (bool): Whether data is IRS-reconstituted
+
+    Returns:
+        str: Path to the generated boxplot file
+    """
+
     if reconstituted:
         boxplot_path = dia.catplot(df, taginf, mytitle)
     else:
@@ -574,6 +988,18 @@ def get_boxplot(df, taginf, outname, mytitle, psms=True, reconstituted=False):
 
 
 def df_splitter(odf, reconstitute, verbosity):
+    """
+    Split dataframe by reconstitution requirement.
+
+    Args:
+        odf (DataFrame): Aggregated dataframe with multiple experiments
+        reconstitute (dict or None): Plex reconstitution mapping
+        verbosity (bool): Whether to write intermediate files
+
+    Returns:
+        tuple: (non_reconstituted_dict, to_reconstitute_dict)
+    """
+
     if reconstitute is not None:
         inv_dic = {v: k for k in reconstitute.keys() for v in reconstitute[k]}
         exps_reconst = [v.strip() for val in reconstitute.values() for v in val]
@@ -611,8 +1037,18 @@ def df_splitter(odf, reconstitute, verbosity):
 
 
 def catch_uncommon_ends(exp_list):
+    """
+    Extract unique suffixes from experiment names sharing common prefix.
+
+    Args:
+        exp_list (list): List of experiment names
+
+    Returns:
+        dict: Mapping from experiment name to unique suffix
+    """
+
     matching_string = os.path.commonprefix(exp_list)
-    r = re.compile(matching_string)
+    r = re.compile(re.escape(matching_string))
     dic = {}
     for entry in exp_list:
         unmatched_string = r.sub('', entry)
@@ -622,6 +1058,17 @@ def catch_uncommon_ends(exp_list):
 
 
 def reconstitute_validation(df, reconstitute):
+    """
+    Validate that experiments specified for reconstitution exist in data.
+
+    Args:
+        df (DataFrame): Data with Experiment column
+        reconstitute (dict): Plex reconstitution mapping
+
+    Returns:
+        str: Status message 'Done' if validation passes
+    """
+
     exps_reconst = [v.strip() for val in reconstitute.values() for v in val]
     all_exps = list(set(df['Experiment'].to_list()))
     valid = [exp for exp in exps_reconst if exp in all_exps]
@@ -634,6 +1081,16 @@ def reconstitute_validation(df, reconstitute):
 
 
 def plots_for_irs_correction(working_plexes):
+    """
+    Generate boxplots for IRS-corrected plex data.
+
+    Args:
+        working_plexes (dict): Dictionary of reconstituted plexes
+
+    Returns:
+        list: List of paths to generated boxplot files
+    """
+
     # # ---  box plot post IRS correction   ---  #
     figs_paths = []
     for exp in working_plexes.keys():
@@ -652,25 +1109,91 @@ def plots_for_irs_correction(working_plexes):
     return figs_paths
 
 
-def reconstitution_manager(odf, reconstitute, verbosity):
+def irs_validation(df, reconstitute, bridge):
+    """
+    Exit unless IRS can pair the plexes of every reconstituted experiment.
+
+    Args:
+        df (DataFrame): PSM data with Experiment and TMT columns
+        reconstitute (dict): Plex reconstitution mapping
+        bridge (str): Bridge channel shared by both plexes
+
+    Returns:
+        str: Status message 'Done' if validation passes
+    """
+
+    if bridge not in channels:
+        print(f'ERROR: bridge channel {bridge} is not a TMT channel; '
+              f'choose one of {channels}')
+        sys.exit(-1)
+    for exp, plexes in reconstitute.items():
+        # catch_uncommon_ends needs a shared prefix, and the column suffix it
+        # builds must hold no '.' because column names are split on '.'
+        if not (len(plexes) == 2 and os.path.commonprefix(plexes)
+                and sorted(p[-1:] for p in plexes) == ['1', '2']
+                and not any('.' in s for s in
+                            catch_uncommon_ends(plexes).values())):
+            print(f'ERROR: -r/--interlaced_reconstitution asks to join '
+                  f'{plexes} into {exp}, which IRS cannot do. List exactly '
+                  f'two plexes whose names start with the same text and end '
+                  f'in 1 and 2 (for example PLN:PLN1,PLN2); a "." may not be '
+                  f'the last character of that shared start or come after it')
+            sys.exit(-1)
+    measured = channels_by_exp(df)
+    for plex in [p for plexes in reconstitute.values() for p in plexes]:
+        if bridge not in measured.get(plex, []):
+            print(f'ERROR: bridge channel {bridge} was not measured in '
+                  f'plex {plex!r}')
+            sys.exit(-1)
+    return 'Done'
+
+
+def reconstitution_manager(odf, reconstitute, verbosity, bridge='TMT131C'):
+    """
+    Manage the reconstitution process for the interlaced experiments.
+
+    Args:
+        odf (DataFrame): Aggregated dataframe
+        reconstitute (dict or None): Plex reconstitution mapping
+        verbosity (bool): Whether to write intermediate files
+        bridge (str): Bridge channel shared by both plexes
+
+    Returns:
+        tuple: (non_reconstituted_dict, reconstituted_plexes_dict)
+    """
+
     no_recons_dic, reconst_dic = df_splitter(odf, reconstitute, verbosity)
     reconstituted_plexes_dic = {}
     for key in reconst_dic.keys():
-        working_plex = reconstitute_plexes(key, reconst_dic[key], verbosity)
+        working_plex = reconstitute_plexes(key, reconst_dic[key], verbosity,
+                                           bridge=bridge)
         reconstituted_plexes_dic[key] = working_plex
     print('****** Dataframe reconstitution has finished')
     return no_recons_dic, reconstituted_plexes_dic
 
 
-def guess_data_type(df1, df2):  # guessing if accession only or accession-psm
-    df1_accs = list(set(df1['Accession'].to_list()))
-    df2_accs = df2['Accession'].to_list()
-    intersection = set(df1_accs).intersection(df2_accs)
-    if len(intersection) == len(df1_accs): # df1 must be encompassed in df2
+def guess_data_type(df1, df2):
+    """
+    Merge dataframes based on accession format (with or without a PSM suffix).
+
+    Args:
+        df1 (DataFrame): Aggregated data with Accession column
+        df2 (DataFrame): Protein metadata with Accession column
+
+    Returns:
+        DataFrame: Merged dataframe using appropriate join strategy
+    """
+
+    # peptide-level keys are 'accession@sequence', as in
+    # lopit_utils.accesion_checkup
+    if not any('@' in acc for acc in df1['Accession']):
+        missing = set(df1['Accession']).difference(df2['Accession'])
+        print(f'{len(missing)} accessions are absent from the protein file '
+              f'and are dropped')
         merged = pd.merge(df1, df2, on='Accession', how='inner')
         return merged
     else:
-        df1['tmp'] = df1['Accession'].apply(lambda x: x[0: x.rfind('_')])
+        df1['tmp'] = df1['Accession'].apply(lambda x: x[0: x.rfind('@')])
         df2.rename(columns={'Accession': 'Accession_orig'}, inplace=True)
         merged = pd.merge(df1, df2, left_on='tmp', right_on='Accession_orig',
                           how='inner')
@@ -680,7 +1203,29 @@ def guess_data_type(df1, df2):  # guessing if accession only or accession-psm
 
 def imp_agg_normalize(psmfile, pheno_file, protein_file,
                       fileout, cmds, mnar, channels_mnar,
-                      mar, channels_mar, reconstitute, verbosity):
+                      mar, channels_mar, reconstitute, verbosity,
+                      bridge='TMT131C'):
+    """
+    Main workflow orchestrating imputation, normalization, and aggregation.
+
+    Args:
+        psmfile (str or DataFrame): PSM-level input data
+        pheno_file (str or None): Path to phenodata file with peptide amounts
+        protein_file (str): Path to protein metadata file
+        fileout (str): Output directory suffix
+        cmds (dict): Command-line arguments for logging
+        mnar (str): MNAR method name (typically 'MinDet')
+        channels_mnar (dict): Channels for MNAR imputation by experiment
+        mar (str): MAR method name (typically 'knn')
+        channels_mar (dict): Channels for MAR imputation by experiment
+        reconstitute (dict or None): Plex reconstitution mapping
+        verbosity (bool): Whether to write intermediate files
+        bridge (str): Bridge channel used by IRS in reconstituted experiments
+
+    Returns:
+        list: List of DataFrames (one per experiment) ready for clustering
+    """
+
     print('\n*** - Beginning of mv imputation and df aggregation workflow - ***')
     #   ---   Creating main dir   ---   #
     mydir = lopit_utils.create_dir('Step4_',
@@ -692,6 +1237,7 @@ def imp_agg_normalize(psmfile, pheno_file, protein_file,
     else:
         pre_parsed_psm = pd.read_csv(psmfile, sep='\t', header=0,
                                      engine='python')
+    lopit_utils.check_names(pre_parsed_psm['Experiment'].unique(), 'Experiment')
     if pheno_file is not None:
         pre_parsed_pheno = pd.read_csv(pheno_file, sep=r'\t|\,', header=0)
     else:
@@ -706,6 +1252,7 @@ def imp_agg_normalize(psmfile, pheno_file, protein_file,
     #   ---   checking recontitution parameters   ---   #
     if reconstitute:
         _ = reconstitute_validation(pre_parsed_psm, reconstitute)
+        _ = irs_validation(pre_parsed_psm, reconstitute, bridge)
 
     #   ---  checking mv imputation parameters --- #
     imputation_params = param_verification(pre_parsed_psm, channels_mnar, mnar,
@@ -768,9 +1315,9 @@ def imp_agg_normalize(psmfile, pheno_file, protein_file,
     # --- reconstitute experiment plexes if requested
     non_rec, reconst = reconstitution_manager(aggregated_df,
                                               reconstitute,
-                                              verbosity)
+                                              verbosity, bridge=bridge)
 
-    #   ---   dic containing all dfs by exp   ---   #
+    #   --- dic containing all dfs by exp --- #
     all_dfs_dic = {**non_rec, **reconst}
     for experiment in all_dfs_dic.keys():
         all_dfs_dic[experiment].dropna(axis=1, how='all', inplace=True)
@@ -804,9 +1351,9 @@ def imp_agg_normalize(psmfile, pheno_file, protein_file,
 
 #   ---   Execute   ---   #
 '''
-base = '<data_dir>\\Data\\Nov_2021_Mascot\'
+base = 'path\\to\\Data\\Nov_2021_Mascot\'
 script.py <arg1> <arg2> <arg3> 
-arg1 = <data_dir>\\filtered_df.pre-imputation.tsv 
+arg1 = filtered_df.pre-imputation.tsv 
 arg2 = base + \PL_pData.csv
 arg3 = base + sample_20211127_PmarLOPIT_Mascot_multicon_Proteins.txt
 Arg4 = search engine, choose between Mascot or Sequest.HT 

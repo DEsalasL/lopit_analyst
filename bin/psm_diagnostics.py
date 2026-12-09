@@ -19,6 +19,17 @@ __version__ = '0.0.1'
 
 #   ---  Definitions - end  ---  #
 def create_dir(dirname, outname):
+    """
+    Create a directory with a specified prefix and name.
+
+    Args:
+        dirname (str): Directory name prefix
+        outname (str): Output name suffix
+
+    Returns:
+        str: Path to the created or existing directory
+    """
+
     cwd = os.getcwd()
     my_dir = os.path.join(cwd, f'{dirname}_{outname}')
     if not os.path.isdir(my_dir):
@@ -29,6 +40,19 @@ def create_dir(dirname, outname):
 
 
 def read_matrix(filein, outname, out, copy_cols):
+    """
+    Read PSM matrix and standardize column names and format.
+
+    Args:
+        filein (str): Path to input PSM file
+        outname (str): Output file name prefix
+        out (bool): Whether to write processed data to file
+        copy_cols (object): Column copying configuration
+
+    Returns:
+        DataFrame: Processed PSM data with standardized columns
+    """
+
     # dtype for each column is automatically recognized
     df = pd.read_csv(filein, sep='\t', header=0, engine='python',
                      na_values=['NA', '', 0])
@@ -51,6 +75,24 @@ def read_matrix(filein, outname, out, copy_cols):
 
 def p9hist(odf, col1, col2, outname, binwidth, intercept,
            density=False, transform=False, adjust=False):
+    """
+    Generate a faceted histogram using plotnine.
+
+    Args:
+        odf (DataFrame): Input data
+        col1 (str): Column name for x-axis
+        col2 (str): Column name for faceting
+        outname (str): Output plot title and filename
+        binwidth (float): Width of histogram bins
+        intercept (str or list): Vertical line intercept values
+        density (bool): Whether to plot density instead of histogram
+        transform (bool): Whether to apply log10 transformation to x-axis
+        adjust (bool): Whether to adjust the axis text angle
+
+    Returns:
+        str: Path to the saved PDF file
+    """
+
     # slicing df
     df = odf.loc[:, [col1, col2]]
     # defining object
@@ -66,7 +108,7 @@ def p9hist(odf, col1, col2, outname, binwidth, intercept,
     if transform:
         obj += p9.scale_x_log10()
     # histogram parameters
-    # Note: bin width variations will render object with after_stat('density')
+    # Note: bin width variations will render the object with after_stat('density')
     # as a graph similar to density but without large memory requests.
     obj += p9.geom_histogram(alpha=0.1, binwidth=binwidth,
                              show_legend=False, na_rm=True)
@@ -95,6 +137,19 @@ def p9hist(odf, col1, col2, outname, binwidth, intercept,
 
 
 def scatter_plot(odf, col1, col2, outname):
+    """
+    Generate a faceted scatter plot with reference lines.
+
+    Args:
+        odf (DataFrame): Input data
+        col1 (str): Column name for x-axis
+        col2 (str): Column name for y-axis
+        outname (str): Output plot title and filename
+
+    Returns:
+        str: Path to the saved PDF file
+    """
+
     # slicing df
     df = odf.loc[:, [col1, col2, 'Experiment']]
     # defining object
@@ -111,6 +166,21 @@ def scatter_plot(odf, col1, col2, outname):
 
 
 def large_pivot_tab(odf, d, outname, out, psms=True, reconstituted=False):
+    """
+    Convert wide-format TMT data to long format for plotting.
+
+    Args:
+        odf (DataFrame): Wide-format data with TMT columns
+        d (dict): Tag information dictionary
+        outname (str): Output filename prefix
+        out (bool): Whether to write intermediate file
+        psms (bool): Whether data is at PSM level
+        reconstituted (bool): Whether data is IRS-reconstituted
+
+    Returns:
+        DataFrame: Long-format data with Tag and Abundance columns
+    """
+
     df = odf.copy(deep=True)
     # slice and convert to long
     tag_names = {i: d[i][0] for i in d.keys()}
@@ -145,6 +215,19 @@ def large_pivot_tab(odf, d, outname, out, psms=True, reconstituted=False):
 
 
 def slice_treatment(df, regex, exp, d):
+    """
+    Extract and rename TMT columns for a specific experiment combination.
+
+    Args:
+        df (DataFrame): Data with TMT columns
+        regex (str): Regular expression to match TMT columns
+        exp (int or str): Experiment identifier
+        d (dict or str): Tag information dictionary
+
+    Returns:
+        tuple: (sliced_dataframe, tag_info_dict)
+    """
+
     tmt_cols = df.filter(regex=regex).columns.to_list()
     try:
         c1 = tmt_cols + ['Accession', f'Experiment.{exp}']
@@ -164,6 +247,16 @@ def slice_treatment(df, regex, exp, d):
 
 
 def irs_pivot_table(df, taginf):
+    """
+    Create pivot tables for IRS-corrected data by combination.
+
+    Args:
+        df (DataFrame): IRS-corrected data with TMT columns
+        taginf (dict): Tag information dictionary
+
+    Returns:
+        tuple: (slice1_df, slice2_df, tag_dict1, tag_dict2)
+    """
     # old regex = r'^TMT.*1$' and r'^TMT.*1$'
     slice1, d1 = slice_treatment(df, r'^TMT.*1$', 1, taginf)
     slice2, d2 = slice_treatment(df, r'^TMT.*2$', 2, taginf)
@@ -173,6 +266,18 @@ def irs_pivot_table(df, taginf):
 
 
 def p9box(odf, tag_col, outname):
+    """
+    Generate a faceted boxplot using plotnine.
+
+    Args:
+        odf (DataFrame): Long-format data with Tag and Abundance columns
+        tag_col (dict): Tag colors and names dictionary
+        outname (str): Output plot title
+
+    Returns:
+        str: Path to the saved PDF file
+    """
+
     df = odf.copy(deep=True)
     tag_colors = {i: tag_col[i][1] for i in tag_col.keys()}
     obj = p9.ggplot(df, p9.aes(x='Tag', y='Abundance', fill='Tag'))
@@ -198,6 +303,17 @@ def p9box(odf, tag_col, outname):
 
 
 def catplot(new_df, tag_col, outname):
+    """
+    Generate a faceted boxplot using seaborn.
+
+    Args:
+        new_df (DataFrame): Long-format data with Tag and Abundance columns
+        tag_col (dict): Tag colors and names dictionary
+        outname (str): Output plot title
+
+    Returns:
+        str: Path to the saved PNG file
+    """
     tag_colors = {i: tag_col[i][1] for i in tag_col.keys()}
     plt.figure(figsize=(15, 10))
     sns.set_theme()
@@ -217,6 +333,18 @@ def catplot(new_df, tag_col, outname):
 
 
 def comparative_box_plots(list_w_dfs_tup, taginf, writeout):
+    """
+    Generate boxplots for multiple dataframes.
+
+    Args:
+        list_w_dfs_tup (list): List of tuples (dataframe, prefix)
+        taginf (dict): Tag information dictionary
+        writeout (bool): Whether to write intermediate files
+
+    Returns:
+        list: List of paths to the generated boxplot files
+    """
+
     loaded_plots = []
     for entry in list_w_dfs_tup:
         df, prefix = entry
@@ -228,13 +356,25 @@ def comparative_box_plots(list_w_dfs_tup, taginf, writeout):
                                    reconstituted=False)
         boxplot = p9box(odf=pivot_df,
                         tag_col=taginf,
-                        outname='Tag Abundance by experiment - '
+                        outname='Tag_Abundance_by_experiment-'
                         f'{prefix}-filtering')
         loaded_plots.append(boxplot)
     return loaded_plots
 
 
 def comparative_hist(list_w_dfs_tup, density, taginf):
+    """
+    Generate histograms for multiple dataframes.
+
+    Args:
+        list_w_dfs_tup (list): List of tuples (dataframe, prefix)
+        density (bool): Whether to plot density curves
+        taginf (dict): Tag information dictionary
+
+    Returns:
+        list: List of paths to generated histogram files
+    """
+
     loaded_plots = []
     for entry in list_w_dfs_tup:
         df, prefix = entry
@@ -248,6 +388,20 @@ def comparative_hist(list_w_dfs_tup, density, taginf):
 
 
 def trend_plot(df, col1, col2, col3, tag_cols):
+    """
+    Generate a scatter plot with linear regression trendlines.
+
+    Args:
+        df (DataFrame): Data with peptide amount and abundance
+        col1 (str): Column name for x-axis (peptide amount)
+        col2 (str): Column name for y-axis (abundance)
+        col3 (str): Column name for color grouping
+        tag_cols (dict): Tag colors dictionary
+
+    Returns:
+        plotnine.ggplot: Plot object
+    """
+
     tag_colors = {i: tag_cols[i][1] for i in tag_cols.keys()}
     sdf = df.loc[:, [col1, col2, col3, 'Experiment']]
     obj = p9.ggplot(sdf, p9.aes(x=col1, y=col2, fill=col3, group='Experiment'))
@@ -266,6 +420,19 @@ def trend_plot(df, col1, col2, col3, tag_cols):
 
 
 def trend(pvt, phenodata, tag_col, missing_cols):
+    """
+    Generate peptide amount vs abundance plots by experiment.
+
+    Args:
+        pvt (DataFrame): Pivot table in long format
+        phenodata (DataFrame): Phenotype data with peptide amounts
+        tag_col (dict): Tag colors dictionary
+        missing_cols (dict): Missing TMT channels by experiment
+
+    Returns:
+        str: Path to the saved PDF file
+    """
+
     # remove missing channels due to plex differences
     channels = list(set([val for entry in missing_cols.values()
                          for val in entry]))
@@ -294,6 +461,18 @@ def trend(pvt, phenodata, tag_col, missing_cols):
 
 
 def tmt_by_exp(df, d, colname):
+    """
+    Calculate the total TMT abundance per PSM by experiment.
+
+    Args:
+        df (DataFrame): PSM data with TMT columns
+        d (dict): Dictionary of TMT channel names
+        colname (str): Name for the summed abundance column
+
+    Returns:
+        DataFrame: Total TMT abundance per PSM
+    """
+
     # summation of TMTs by entry and Experiment
     tots = pd.DataFrame(df.groupby(['Experiment', 'PSMs.Peptide.ID']
                                    )[list(d)].agg(sum).sum(axis=1))
@@ -303,6 +482,16 @@ def tmt_by_exp(df, d, colname):
 
 
 def missing_cols_by_experiment(df):
+    """
+    Identify the missing TMT channels in each experiment.
+
+    Args:
+        df (DataFrame): Data with TMT columns and Experiment column
+
+    Returns:
+        dict: Mapping from experiment to list of missing TMT channels
+    """
+
     df_copy = df.copy(deep=True)
     all_cols = list(df_copy.filter(regex=r'^TMT.*\d+').columns)
     tor = {}
@@ -318,10 +507,23 @@ def missing_cols_by_experiment(df):
 
 def run_diagnostics(psmfile, phenotypefile, density, writeout,
                     outname):
+    """
+    Main workflow for PSM data quality diagnostics.
+
+    Args:
+        psmfile (str): Path to PSM file
+        phenotypefile (str or None): Path to phenotype data file
+        density (str or bool): Whether to plot density curves
+        writeout (str or bool): Whether to write intermediate files
+        outname (str): Output name prefix for files
+
+    Returns:
+        tuple: (parsed_psm_dataframe, parsed_pheno_dataframe)
+    """
 
     print('\n*** - Beginning of diagnostics workflow - ***\n')
     #  ---  Matrix pre-processing step 1
-    #  Creating a directory and moving into it  #
+    #  Creating a directory and moving into it #
     dfs_dir_path = create_dir('Step1_',
                               f'Diagnostics_{outname}')
     print(dfs_dir_path)
@@ -332,6 +534,7 @@ def run_diagnostics(psmfile, phenotypefile, density, writeout,
         out = ast.literal_eval(writeout)
     pre_parsed_psm = pd.read_csv(psmfile, sep='\t', header=0,
                                  engine='python')
+    lopit_utils.check_names(pre_parsed_psm['Experiment'].unique(), 'Experiment')
     # patch to eliminate blank spaces in quantitative data (bug in PD3.1)
     tmt_cols_prep = list(pre_parsed_psm.filter(regex=r'^Abundance ').columns)
     for col in tmt_cols_prep:
@@ -451,7 +654,7 @@ def run_diagnostics(psmfile, phenotypefile, density, writeout,
     rt_scatterplot = scatter_plot(odf=pre_parsed_psm,
                                   col1='RT.in.min',
                                   col2='Delta.M.in.ppm',
-                                  outname='Retention time')
+                                  outname='Retention_time')
 
     #
     # # #  ---  diagnostic box plots  ---  #
@@ -514,7 +717,7 @@ if __name__ == '__main__':
     '''
     script.py <PSM file> <phenotype data> <density: True or False> <write files>
     PSM file: 
-    dir= <data_dir>\Data\
+    dir= path/to/Data/
     dir += \\Nov_2021_Mascot\sample_20211127_PmarLOPIT_Mascot_multicon_PSMs.tsv 
     Experiment data: dir += PL_pData.csv
     density False

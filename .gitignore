@@ -1,0 +1,73 @@
+# Python
+__pycache__/
+*.py[co]
+.pytest_cache/
+
+# environments and secrets
+.venv/
+.venv-*/
+venv/
+.env
+.env.*
+
+# editors and OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# assistant and tool state, work records, personal notes
+.claude/
+.superpower*/
+graphify-out/
+/LEDGER*
+/notes/
+
+# logs, archives, installers, models
+*.log
+rmm_log*.txt
+*.deb
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.pkl
+*.pickle
+*.joblib
+*.pt
+*.pth
+*.onnx
+
+# data (never committed)
+Source_data/
+/accs
+*.tsv
+*.csv
+*.xlsx
+*.xls
+
+# Word copies of the README
+*.docx
+
+# local scratch files, notes and old environment exports
+/README1
+/new 3.txt
+/How_to_Install_modules_in_lopit_analyst.txt
+/old_requirements.txt
+/lopit_analyst.dl.yml
+/repro_pca.py
+/test_cuml_svd.py
+/requirements.txt
+
+# local parameter file, not published
+/hyperparameters.param
+
+# private test scripts, kept local
+/test/
+
+# private GPU diagnostic, kept local
+/bin/test_gpu_availability.py

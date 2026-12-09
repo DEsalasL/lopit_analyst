@@ -1,7 +1,8 @@
 import sys
+import random
 import warnings
 import pandas as pd
-from numpy import unique
+import numpy as np
 import overfitting as of
 from sklearn.svm import SVC
 import calibration_selection as cal_sel
@@ -9,8 +10,33 @@ from lopit_utils import parameters_of_interest
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 from sklearn.ensemble import RandomForestClassifier, StackingClassifier
 
+seed=79
+np.random.seed(seed)
+random.seed(seed)
 
 warnings.filterwarnings('ignore')
+
+"""
+Stacking ensemble classifier for protein subcellular localization prediction.
+
+This module implements a stacking ensemble that combines SVM and Random Forest
+base estimators with a meta-classifier (Random Forest). The stacking approach
+leverages strengths of multiple algorithms for improved prediction accuracy and
+robustness in LOPIT protein localization tasks.
+
+Key Features:
+- Stacking architecture: SVM base estimator with RF meta-learner
+- Nested cross-validation for base estimator predictions
+- Independent hyperparameter tuning for meta-classifier
+- Optional probability calibration for the final ensemble
+- Automatic overfitting detection
+- Reproducible results via fixed random seed
+
+Architecture:
+    Base Layer: SVM (with pre-tuned hyperparameters)
+    Meta Layer: Random Forest (hyperparameter tuned via grid search)
+    Stacking CV: 5-fold stratified for generating meta-features
+"""
 
 
 meta_params = {
@@ -24,16 +50,47 @@ meta_params = {
            'final_estimator__bootstrap': [True]}}
 
 
-def get_best_params(params, X_train, y_train, n_jobs, splits=5):
-    base_model = {'SVM':SVC(),
-                  'RF':RandomForestClassifier()}
+def get_best_params(params, X_train, y_train, n_jobs, splits=5,
+                    random_seed=seed):
+    """
+    Perform hyperparameter grid search for base estimators (SVM and RF).
+
+    Conducts independent grid searches for SVM and Random Forest classifiers
+    to identify optimal hyperparameters before building the stacking ensemble.
+    Uses stratified K-fold cross-validation and optimizes for negative log loss.
+
+    Args:
+        params (dict): Nested dictionary of hyperparameter grids
+            {classifier_name: {param_name: [values]}}
+            Example: {'SVM': {'C': [1, 10], 'gamma': ['scale']},
+                     'RF': {'n_estimators': [50, 100]}}
+        X_train (array-like): Training features (n_samples, n_features)
+        y_train (array-like): Training labels (n_samples,)
+        n_jobs (int): Number of parallel jobs for GridSearchCV
+        splits (int): Number of CV folds (default: 5)
+        random_seed (int): Random seed for reproducibility (default: 79)
+
+    Returns:
+        dict: Best hyperparameters per classifier
+            {classifier_name: {param_name: best_value}}
+        - Prints grid search progress for each classifier
+        - Might take significant time for large parameter grids
+
+    Notes:
+        - Uses stratified K-fold to maintain class proportions
+        - Optimizes for 'neg_log_loss' metric
+        - Also tracks 'accuracy' but doesn't use for model selection
+    """
+
+    base_model = {'SVM':SVC(random_state=random_seed),
+                  'RF':RandomForestClassifier(random_state=random_seed)}
     best_params_by_model = {}
 
     for classifier, params in params.items():
         model = base_model[classifier]
         cv_strategy = StratifiedKFold(n_splits=splits,
                                       shuffle=True,
-                                      random_state=41)
+                                      random_state=random_seed)
         grid = GridSearchCV(model,
                             param_grid=params,
                             cv=cv_strategy,
@@ -51,14 +108,71 @@ def get_best_params(params, X_train, y_train, n_jobs, splits=5):
 
 
 def create_ensemble(X_train, y_train, X_val, y_val, metaclassifier,
-                    n_jobs, calibration, params=None):
+                    n_jobs, calibration, params=None, random_seed=seed):
+    """
+    Create and train the stacked ensemble with optional calibration.
 
-    # initialize classifiersm using best parameters from gridsearch
-    if params is None: # grid search done in main
+    Builds a two-layer stacking classifier using SVM as base estimator and
+    Random Forest as meta-learner. The base estimator predictions (from nested
+    CV) become features for the meta-classifier. Conducts grid search to
+    optimize meta-classifier hyperparameters.
+
+    Stacking Process:
+        1. SVM base model generates CV predictions on training data
+        2. Meta-classifier (RF) trains on SVM predictions plus original features
+        3. Grid search optimizes meta-classifier hyperparameters
+        4. Optional: Calibrate final ensemble probabilities on the validation set
+
+    Args:
+        X_train (array-like): Training features (n_samples, n_features)
+        y_train (array-like): Training labels (n_samples,)
+        X_val (array-like): Validation features for calibration (n_samples, n_features)
+        y_val (array-like): Validation labels for calibration (n_samples,)
+        metaclassifier (str): Meta-classifier type ('RF' for Random Forest)
+        n_jobs (int): Number of parallel jobs for GridSearchCV
+        calibration (bool): If True, calibrate probabilities on validation set
+        params (dict or None): Pre-tuned hyperparameters for base estimators
+            {classifier_name: {param_name: value}}. If None, performs grid
+            search (default: None)
+        random_seed (int): Random seed for reproducibility (default: 79)
+
+    Returns:
+        tuple: (stacking_model, best_params_df, x_val_proba, stats)
+            - stacking_model: Fitted StackingClassifier (calibrated if calibration=True)
+            - best_params_df (DataFrame): Best meta-classifier hyperparameters
+              with columns ['Value', 'Classifier']
+            - x_val_proba (array or None): Validation set predicted probabilities
+              if calibration=True, else None
+            - stats (dict): Performance statistics including:
+                * 'accuracy_train': Mean CV training accuracy
+                * 'train_std': Std dev of CV training accuracy
+                * 'accuracy_val': Mean CV validation accuracy (if calibration=True)
+                * 'val_std': Std dev of CV validation accuracy (if calibration=True)
+        - Prints ensemble creation progress and architecture details
+        - Prints parameter information
+        - Writes 'StackClassifier_cv_results.tsv' with grid search results
+        - Prints overfitting diagnostic (train/val performance gap)
+        - Prints CV accuracy statistics
+
+    Raises:
+        SystemExit: If calibration=True and any class in y_val has ≤3 samples
+            (insufficient for CV in calibration)
+
+    Notes:
+        - Stacking uses 5-fold stratified CV for base estimator predictions
+        - Meta-classifier grid search uses separate 5-fold CV (different seed)
+        - Grid search optimizes for 'neg_log_loss' metric
+        - Calibration does NOT handle imbalance (handle_imbalance=False)
+        - All random operations use specified seed for reproducibility
+        - Currently only supports SVM as base estimator
+    """
+
+    # initialize the classifiers using the best parameters from gridsearch
+    if params is None: # grid search done in the main function
         params = get_best_params(params, X_train, y_train, n_jobs, splits=5)
     print('params are:\n', params)
     svm_clf = SVC(**params['SVM'],
-                  random_state=42)
+                  random_state=random_seed)
     #rf_clf = RandomForestClassifier(**params['RF'],
                                     # random_state=42)
 
@@ -67,20 +181,28 @@ def create_ensemble(X_train, y_train, X_val, y_val, metaclassifier,
     print(f'Meta estimator is: {metaclassifier}')
 
     if metaclassifier == 'RF':
-        metaclassifier = RandomForestClassifier()
+        metaclassifier = RandomForestClassifier(random_state=random_seed)
         metaparams = meta_params['RF']
     else:
         metaclassifier = None
         metaparams = None
 
+    cv_strategy = StratifiedKFold(n_splits=5,
+                                  shuffle=True,
+                                  random_state=random_seed)
+
     sclf = StackingClassifier(estimators=[('SVM', svm_clf)],
                               final_estimator=metaclassifier,
-                              cv=5,
+                              cv=cv_strategy,
                               n_jobs=n_jobs)
+
+    cv_grid = StratifiedKFold(n_splits=5,
+                              shuffle=True,
+                              random_state=random_seed)
 
     grid = GridSearchCV(estimator=sclf,
                         param_grid=metaparams,
-                        cv=5,
+                        cv=cv_grid,
                         scoring=['neg_log_loss', 'accuracy'],
                         refit='neg_log_loss',
                         n_jobs=n_jobs,
@@ -114,7 +236,7 @@ def create_ensemble(X_train, y_train, X_val, y_val, metaclassifier,
 
 
     if calibration:
-        unique_classes, class_counts = unique(y_val, return_counts=True)
+        unique_classes, class_counts = np.unique(y_val, return_counts=True)
         min_class_size = min(class_counts)
 
         if min_class_size <= 3:
@@ -128,7 +250,8 @@ def create_ensemble(X_train, y_train, X_val, y_val, metaclassifier,
                                                         best_model=best_model,
                                                         X_val=X_val,
                                                         y_val=y_val,
-                                                        handle_imbalance=False)
+                                                        handle_imbalance=False,
+                                                        random_seed=random_seed)
 
         # validation accuracy for comparison
         val_accuracy = cv_results.loc[best_index, 'mean_test_accuracy']

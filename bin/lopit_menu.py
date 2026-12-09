@@ -1,9 +1,56 @@
 import os
 import sys
 import glob
+import random
 import argparse
+import numpy as np
 import pandas as pd
 from textwrap import wrap
+
+seed=79
+np.random.seed(seed)
+random.seed(seed)
+
+"""
+Command-line interface argument parser for LOPIT Analyst workflows.
+
+This module configures and manages the argparse-based CLI for lopit_analyst,
+defining subparsers for seven distinct analysis workflows with comprehensive
+argument validation, path checking, and complex parameter processing.
+
+Workflows (Subparsers):
+    0. data_prep: Format and prepare input data (PSMs, proteins, features, phenodata)
+    1. diagnostics: QC diagnostics on PSM data
+    2. filtering: Filter data by quality thresholds
+    3. mv_removal: Remove features with excessive missing values
+    4. imputation_aggregation: Impute missing values and aggregate replicates
+    5. clustering: Dimensionality reduction (t-SNE/UMAP/PCA) and HDBSCAN clustering
+    6. full_analysis: (placeholder, not fully implemented)
+    7. sml: Supervised machine learning for compartment prediction
+
+Key Features:
+- Hierarchical argument parsing with subparsers per workflow
+- Complex tuple/dictionary parsing for channel specifications
+- Automatic path validation and glob expansion
+- Default value management
+- Argument validation (allowed values, required combinations)
+- Data type conversions and format checking
+- Reproducible random seed (79)
+
+Argument Categories:
+    - Input files: PSMs, proteins, markers, features, phenotype data
+    - Output specifications: Prefixes, suffixes, verbosity
+    - Method parameters: t-SNE, UMAP, HDBSCAN, PCA settings
+    - Data processing: Imputation methods, channel specifications
+    - ML parameters: Scaling, balancing, feature selection, calibration
+    - Experimental design: Experiment prefixes, channel renaming
+
+Complex Format Parsing:
+    - Semicolon-separated experiments (PL1;PL2;PL3)
+    - Colon-separated experiment:channels (PL1:TMT126,TMT127N)
+    - Dash-separated old-new pairs (TMT131-TMT131N)
+    - Combinations with multiple separators for nested specifications
+"""
 
 #  ---  top-level parser  ---  #
 parser = argparse.ArgumentParser(prog='lopit_analyst')
@@ -52,15 +99,17 @@ unwrapped = {
           "separate multiple experiments to be reconstituted. For example, to "
           "create the 'PLO' experiment by integrating PLO1 and PLO2, and PLN "
           "by integrating PLN1 and PLN2 the format is 'PLO:PLO1,PLO2;PLN:PLN1,"
-          "PLN2'",
-    "m9": "To declare experiment combinations, separate each experiment "
-          "combination with a dash, and each combination with semicolons "
+          "PLN2'. Each new experiment joins exactly two plexes whose names "
+          "share a prefix and end in 1 and 2, scaled by the bridge channel "
+          "set with -b.",
+    "m9": "To declare experiment combinations, join the experiments of a "
+          "combination with a dash, and separate combinations with commas "
           "e.g., For two combinations, one including PLN and PLO, and the "
           "other one including PLN, PLO, and PL1 the string is "
-          "'PLN-PLO;PLN-PLO-PL1' Note that the dash in input line will be "
+          "'PLN-PLO,PLN-PLO-PL1' Note that the dash in input line will be "
           "stripped and combinations will be reported as PLNPLO and PLNPLOPL1. "
           "If you need all combinations type 'ALL', this will lead to an "
-          "automatic estimation of all possible combinations.",
+          "automatic estimation of all possible combinations. Default=all",
     "m10a": "File containing protein markers",
     "m10b": "File containing annotations or any additional data to append to "
             "main the dataset. It must contain the column: 'Accession'",
@@ -84,11 +133,12 @@ unwrapped = {
            "semicolons. For example, to rename TMT131 to TMT131N and TMT128C "
            "to TMT128 only in experiments PL1 and PL2, declare: ‘PL1:TMT131-"
            "TMT131N,TMT128C-TMT128;PL2:TMT131-TMT131N,TMT128C-TMT128’",
-    "m15t1": "tSNE specific flag: barnes_hut or exact. if NVIDIA GPU available "
-             "fft is also enabled. Default=exact",
+    "m15t1": "tSNE specific flag: barnes_hut, exact or fft. t-SNE always "
+             "runs openTSNE Barnes-Hut (theta 0.5) on CPU. barnes_hut uses "
+             "learning rate 250 and 5000 iterations, ignoring -y and -w; "
+             "exact and fft use -y and -w. Default=exact",
     "m15t2": "tSNE specific flag: perplexity value. It should be between 5-50, "
-             "the closest to 50 the tighter the groups will be. "
-             "Default=sqrt(dataset size) root of dataset size",
+             "the closest to 50 the tighter the groups will be.",
     "m15t3": "tSNE specific flag: learning rate. Default=350",
     "m15t4": "tSNE specific flag: number of iterations. Default=10000",
     "m15t5": "tSNE specific flag: initialization method. Default=random",
@@ -96,11 +146,11 @@ unwrapped = {
              "'cluster_selection_epsilon' parameter,  it should be between 0.0 "
              "< 0.05 otherwise very few clusters will be predicted. Default=0.0",
     "m15h2": "HDBSCAN specific flag: select the smallest group size to "
-             "be considered a cluster. Default=log(dataset size)",
+             "be considered a cluster.",
     "m15h3": "HDBSCAN specific flag: value for 'min_sample' parameter. The "
              "larger the value is, the more conservative the clustering is "
              "and clusters will be restricted to progressively more dense "
-             "areas. Default=log(dataset size) + 3",
+             "areas. Default=the value of -cs",
     "m15u1": "UMAP specific flag: indicate the minimum distance for UMAP "
              "clustering, the smaller it is the more compact the figure. "
              "Values should be between 0 - 1. Larger values decrease figure "
@@ -171,12 +221,28 @@ unwrapped = {
            "Default: 0.75",
     "m49": "Apply data augmentation to calibration set. When set to true the\n"
             "sampling_strategy declared is used for both training and calibration sets.\n"
-           " Default: False"
-    }
+           " Default: False",
+    "m50": "Random seed for reproducibility. Default: 79",
+    "m51": "File with hyperparameters to be tuned during the hyperparameter search or "
+           "used for prediction.",
+    "m52": "Select compute device for PCA and UMAP: 'gpu' uses RAPIDS cuML "
+           "when an NVIDIA GPU is available and falls back to CPU otherwise "
+           "or on a GPU error; 'cpu' forces CPU TruncatedSVD and umap-learn. "
+           "t-SNE always runs openTSNE on CPU. Default: gpu",
+    "m53": "Bridge channel holding the same pooled reference in both plexes "
+           "of an interlaced experiment, used by IRS. Default: TMT131C"}
 
 
 other_ms = {k: '\n'.join(wrap(unwrapped[k], 70))
             for k in unwrapped.keys()}
+
+
+def str_to_bool(value):
+    """Parse 'true'/'false' (any case) for argparse; bool('false') is True."""
+    if value.lower() in ('true', 'false'):
+        return value.lower() == 'true'
+    raise argparse.ArgumentTypeError(f"expected true or false, got '{value}'")
+
 
 #  arguments by tasks
 #   dic_0, dic_2, and dic_3 for:
@@ -185,7 +251,7 @@ m = [other_ms['m3'], psm_ms['m2'], psm_ms['m3']]
 dic_0, dic_2, dic_3 = ({'-i': ['--input', str, i, True],
                         '-o': ['--out_name', str, 'output prefix or suffix',
                                True],
-                        '-v': ['--verbose', bool, other_ms['m32'], False]}
+                        '-v': ['--verbose', str_to_bool, other_ms['m32'], False]}
                        for i in m)
 
 #  0- data preparation
@@ -203,14 +269,14 @@ dic_0.update({'-t': ['--data_type', str, other_ms['m13'], True],
               '-w': ['--size', str, other_ms['m21'], False],
               '-r': ['--color', str, other_ms['m24'], False],
               '-p': ['--perplexity', str, other_ms['m15t2'], False],
-              '-u': ['--hdbscan_on_umap', bool, other_ms['m22'], False],
+              '-u': ['--hdbscan_on_umap', str_to_bool, other_ms['m22'], False],
               '-j': ['--json_dump', str, other_ms['m23'], False]})
 
 #   1- diagnostics:
 dic_1 = {'-i': ['--input', str, psm_ms['m1'], True],
          '-o': ['--out_name', str, 'output prefix or suffix', True],
          '-a': ['--accessory_data', str, other_ms['m4'], False],
-         '-v': ['--verbose', bool, other_ms['m32'], False]}
+         '-v': ['--verbose', str_to_bool, other_ms['m32'], False]}
 
 #   2 - filtering:
 dic_2.update({'-e': ['--exclude_taxon', str, other_ms['m25'], False],
@@ -229,40 +295,38 @@ dic_4 = {'-i': ['--input', str,  psm_ms['m4'], True],
          '-m2': ['--mar', str, other_ms['m6'], True],
          '-k': ['--channels_mar', str, other_ms['m6-1'], True],
          '-r': ['--interlaced_reconstitution', str, other_ms['m8'], False],
+         '-b': ['--bridge_channel', str, other_ms['m53'], False, 'TMT131C'],
          '-o': ['--out_name', str, 'output prefix or suffix', True],
-         '-v': ['--verbose', bool, other_ms['m32'], False]}
+         '-v': ['--verbose', str_to_bool, other_ms['m32'], False]}
 
 #   5- clustering:
 dic_5 = {'-i': ['--input', str, other_ms['m16'], True],
          '-o': ['--out_name', str, 'output prefix or suffix', True],
-         '-g': ['--group_combinations', str, other_ms['m9'], True, 'all'],
+         '-g': ['--group_combinations', str, other_ms['m9'], False, 'all'],
          '-m': ['--markers_file', str, other_ms['m10a'], False],
          '-f': ['--protein_features', str, other_ms['m11'], False],
-         '-t': ['--tsne_method', str, other_ms['m15t1'], True, 'exact'],
-         '-x': ['--tsne_perplexity', int, other_ms['m15t2'], False, 50],
+         '-t': ['--tsne_method', str, other_ms['m15t1'], False, 'exact'],
+         '-x': ['--tsne_perplexity', int, other_ms['m15t2'] + ' Default=50',
+                False, 50],
          '-y': ['--tsne_learning_rate', int, other_ms['m15t3'], False, 350],
          '-w': ['--tsne_n_iter', int, other_ms['m15t4'], False, 10000],
          '-z': ['--tsne_init', str, other_ms['m15t5'], False, 'random'],
          '-e': ['--hdbscan_epsilon', float, other_ms['m15h1'], False, 0.0],
-         '-cs': ['--hdbscan_min_size', int, other_ms['m15h2'], False],
+         '-cs': ['--hdbscan_min_size', int, other_ms['m15h2'], True],
          '-ms': ['--hdbscan_min_sample', int, other_ms['m15h3'], False],
          '-md': ['--umap_min_dist', float, other_ms['m15u1'], False, 0.1],
          '-n': ['--umap_n_neighbors', float, other_ms['m15u2'], False],
-         '-u': ['--hdbscan_on_umap', bool, other_ms['m22'], False]}
+         '-u': ['--hdbscan_on_umap', str_to_bool, other_ms['m22'], False],
+         '-d': ['--device', str, other_ms['m52'], False, 'gpu']}
 
-# #  6- full analysis post diagnostics:
-# dic_6 = dic_4.copy()
-# shared_dic = {k: dic_5[k] for k in dic_5.keys() if k not in ['-i', '-o']}
-# dic_6.update(shared_dic)
-
-#  7- stand-alone machine learning classification
-dic_7 = {'-i': ['--input', str, other_ms['m16-1'], True],
+#  - stand-alone machine learning classification
+dic_6 = {'-i': ['--input', str, other_ms['m16-1'], True],
          '-o': ['--out_name', str, 'output prefix or suffix', True],
          '-m': ['--markers_file', str, other_ms['m10a'], True],
          '-a': ['--additional_file', str, other_ms['m10b'], False],
-         '-v': ['--verbose', bool, other_ms['m32'], False],
+         '-v': ['--verbose', str_to_bool, other_ms['m32'], False],
          '-p': ['--threshold', float, other_ms['m35'], True],
-         '-s': ['--scaling', bool, other_ms['m36'], False],
+         '-s': ['--scaling', str_to_bool, other_ms['m36'], False],
          '-sc': ['--scaling_method', str, other_ms['m41'], False,
                  'RobustScaler'],
          '-ss': ['--sampling_strategy', str, other_ms['m42'], False],
@@ -272,16 +336,31 @@ dic_7 = {'-i': ['--input', str, other_ms['m16-1'], True],
          '-k': ['--continuous_to_keep', str, other_ms['m39'], False],
          '-f': ['--feature_selection', int, other_ms['m40'], False],
          '-n': ['--n_jobs', int, other_ms['m44'], True],
-         '-cm': ['--calibration', bool, other_ms['m45'], False],
+         '-cm': ['--calibration', str_to_bool, other_ms['m45'], False],
          '-ts': ['--test_fraction', float, other_ms['m46'], False, 0.25],
          '-tt': ['--training_fraction', float, other_ms['m48'], False, 0.75],
          '-cs': ['--calibration_fraction', float, other_ms['m47'], False, None],
-         '-acs': ['--augment_calibration_set', bool, other_ms['m49'], False],
+         '-acs': ['--augment_calibration_set', str_to_bool, other_ms['m49'], False],
+         '-rs': ['--random_seed', int, other_ms['m50'], False, seed],
+         '-hp': ['--hyperparameters', str, other_ms['m51'], True]
          }
 
 #   --- subparsers  ---   #
 
 def default(dic, k):
+    """
+    Extract default value from argument dictionary if present.
+
+    Argument dictionaries have 4 or 5 elements:
+    [long_name, type, help_text, required, default(optional)]
+
+    Args:
+        dic (dict): Argument dictionary
+        k (str): Argument key (e.g., '-i', '-o')
+
+    Returns:
+        object or None: Default value if 5 elements present, else None
+    """
     if len(dic[k]) == 5:
         return dic[k][4]
     else:
@@ -289,16 +368,15 @@ def default(dic, k):
 
 
 submenus = ['data_prep', 'diagnostics', 'filtering', 'mv_removal',
-            'imputation_aggregation', 'clustering', 'full_analysis',
-            'sml']
+            'imputation_aggregation', 'clustering']
+# 'sml' submenu temporarily muted
 submenus = [subparsers.add_parser(i) for i in submenus]
 
 groups = [submenu.add_argument_group(other_ms['m1'], other_ms['m2'])
           for submenu in submenus]
-group0, group1, group2, group3, group4, group5, group6, group7 = groups
+group0, group1, group2, group3, group4, group5 = groups
 dics = [(dic_0, group0), (dic_1, group1), (dic_2, group2), (dic_3, group3),
-        (dic_4, group4), (dic_5, group5), (dic_7, group7)]
-#eliminated (dic_6, group6) from dics above
+        (dic_4, group4), (dic_5, group5)]
 
 for item in dics:
     dic, group = item
@@ -309,9 +387,24 @@ for item in dics:
                            required=dic[key][3],
                            default=default(dic, key))
 
-
 #  --- argument checks and re-assignments  ---  #
 def path_check(arg_in):
+    """
+    Validate file paths and convert to absolute paths with glob expansion.
+
+    Handles both individual file paths and lists of paths. Uses glob for
+    pattern matching and validates file existence.
+
+    Args:
+        arg_in (str or list): File path(s) to validate. Can include wildcards.
+
+    Returns:
+        str or list: Absolute path(s) to validated file(s)
+
+    Raises:
+        SystemExit: If the path doesn't exist or is unreachable
+    """
+
     if isinstance(arg_in, list):
         l = []
         for p in arg_in:
@@ -326,7 +419,7 @@ def path_check(arg_in):
             l = [os.path.abspath(i) for i in l.split(' ')]
             return l
         else:
-            print('Input argument is unreachable')
+            print(f'Input argument is unreachable: {arg_in}')
             sys.exit(-1)
     else:
         tmp = glob.glob(os.path.abspath(arg_in))
@@ -339,10 +432,43 @@ def path_check(arg_in):
 
 
 def argument_check(user_args):
+    """
+    Validate and process all command-line arguments.
+
+    Comprehensive validation function that checks:
+    - File path existence and accessibility
+    - Parameter value ranges and types
+    - Required argument combinations
+    - Default value assignments for optional parameters
+
+    Args:
+        user_args (dict): Raw arguments from argparse as a dictionary
+
+    Returns:
+        dict: Validated and processed arguments ready for workflow execution
+        - Prints validation status messages
+        - Converts file paths to absolute paths
+        - Sets default values for unspecified optional arguments
+
+    Raises:
+        SystemExit: If validation fails for any argument
+
+    Validation Rules:
+        - input_files: Path validation with glob expansion
+        - search_engine: Must be 'Mascot' or 'Sequest.HT'
+        - use_column: Must be 'Spectrum.File' or 'File.ID'
+        - tsne_method: Must be 'exact', 'barnes_hut', or 'fft'
+        - balancing_method: Auto-set to 'Smote' or 'SmoteNC' based on data
+        - sampling_strategy: Defaults to 'auto', underscores replaced with spaces
+        - scaling_method: Must be StandardScaler/MinMaxScaler/MaxAbsScaler/RobustScaler
+        - Boolean flags: None converted to False
+        - Training/test/calibration sizes: Must sum to 1.0
+    """
+
     print('Checking arguments')
     input_files = ['input', 'accessory_data', 'protein_data', 'json_dump',
                    'markers_file', 'protein_features', 'additional_file',
-                   'categorical_columns', 'continuous_columns']
+                   'categorical_columns', 'continuous_columns', 'hyperparameters']
     allowed_search_engines = ['Mascot', 'Sequest.HT']
     allowed_columns = ['Spectrum.File', 'File.ID']
     allowed_tsne_methods = ['exact', 'barnes_hut', 'fft']
@@ -372,6 +498,12 @@ def argument_check(user_args):
         if user_args[k] is not None and k == 'use_column':
             if user_args[k] not in allowed_columns:
                 print('declared column is not a data column')
+                return sys.exit(-1)
+        if k == 'device':
+            allowed_devices = ['gpu', 'cpu']
+            if user_args[k] not in allowed_devices:
+                print(f"unrecognized device '{user_args[k]}', "
+                      f"please choose: gpu or cpu")
                 return sys.exit(-1)
         if k == 'tsne_method':
             if user_args[k] not in allowed_tsne_methods:
@@ -443,6 +575,25 @@ def argument_check(user_args):
 
 
 def training_sizes(train_size, test_size, calibration_size, calibration):
+    """
+    Validate that training/test/calibration set sizes sum to 1.0.
+
+    Ensures proper data split proportions for machine learning workflows.
+
+    Args:
+        train_size (float): Training set proportion (0-1)
+        test_size (float): Test set proportion (0-1)
+        calibration_size (float or None): Calibration set proportion (0-1)
+        calibration (bool): Whether calibration is enabled
+
+    Returns:
+        tuple: (train_size, test_size, calibration_size) if valid
+
+    Raises:
+        SystemExit: If proportions don't sum to 1.0 or the calibration_size is missing
+            when calibration=True
+    """
+
     if calibration:
         if calibration_size is None:
             print('You must provide a --calibration_size value between 0,1')
@@ -469,6 +620,20 @@ def training_sizes(train_size, test_size, calibration_size, calibration):
 
 
 def ren_cols(exps_prefs):
+    """
+    Convert the users' channel renaming specification to a nested dictionary.
+
+    Parses the complex renaming format into a usable dictionary structure.
+
+    Args:
+        exps_prefs (dict): Dictionary of {experiment: [old-new pairs]}
+            Example: {'PL1': ['TMT131-TMT131N', 'TMT128C-TMT128']}
+
+    Returns:
+        dict: Nested dictionary {experiment: {old_name: new_name}}
+            Example: {'PL1': {'TMT131': 'TMT131N', 'TMT128C': 'TMT128'}}
+    """
+
     newnames = {}
     for exp in exps_prefs.keys():
         for v in exps_prefs[exp]:
@@ -481,6 +646,25 @@ def ren_cols(exps_prefs):
 
 
 def special_tuples(user_args, k):
+    """
+    Parse special tuple arguments for channel and reconstitution specifications.
+
+    Handles complex format parsing for:
+    - channels_mnar: MNAR imputation channel specifications
+    - channels_mar: MAR imputation channel specifications
+    - interlaced_reconstitution: IRS experiment reconstitution specs
+
+    Args:
+        user_args (dict): User arguments dictionary
+        k (str): Argument key to process
+
+    Returns:
+        dict or list or None: Parsed argument structure depending on input format
+
+    Raises:
+        SystemExit: If the format doesn't conform to the expected structure
+    """
+
     m = 'Entry does not seem to conform to input format:'
     if user_args[k] is not None:
         arg_val = break_by_semicolon(user_args, k)
@@ -497,6 +681,22 @@ def special_tuples(user_args, k):
 
 
 def break_by_semicolon(user_args, k):
+    """
+    Split argument by semicolons and parse experiment:values structure.
+
+    First attempts colon-comma parsing (experiment:val1,val2), falls back
+    to simple semicolon split if that fails.
+
+    Args:
+        user_args (dict): User arguments dictionary
+        k (str): Argument key to process
+
+    Returns:
+        dict or list: Parsed structure:
+            - dict if the format is 'exp:vals;exp:vals'
+            - list if the format is simple semicolon-separated values
+    """
+
     try:
         exps_prefs = {e.split(':')[0]: e.split(':')[1].split(',') for e
                       in user_args[k].split(';')}
@@ -506,6 +706,32 @@ def break_by_semicolon(user_args, k):
 
 
 def process_complex_tuples(user_args, k):
+    """
+    Process complex multi-format argument specifications.
+
+    Handles various argument formats including experiment-file mappings,
+    channel renaming, and dimension specifications. Dispatches to specialized
+    parsers based on the argument type.
+
+    Args:
+        user_args (dict): User arguments dictionary
+        k (str): Argument key to process
+
+    Returns:
+        dict, list, or original value: Parsed structure depending on format
+
+    Raises:
+        SystemExit: If the format is unrecognizable
+
+    Argument Types Handled:
+        - channels_mnar/mar: → special_tuples()
+        - interlaced_reconstitution: → special_tuples()
+        - rename_columns: → ren_cols()
+        - experiment_prefixes: Experiment-file mappings
+        - figure_dimension: 2D/3D validation
+        - Simple dash-separated: Split on '-'
+    """
+
     m = 'Entry does not seem to conform to input format:'
     spec_treatment = ['channels_mnar', 'channels_mar',
                       'interlaced_reconstitution']
@@ -550,6 +776,27 @@ def process_complex_tuples(user_args, k):
 
 
 def group_combos(user_entry):
+    """
+    Parse experiment group combination specifications for clustering.
+
+    Handles both automatic ('all') and manual combination specifications.
+
+    Args:
+        user_entry (str): Group combination specification:
+            - 'all' or 'ALL': Generate all possible combinations automatically
+            - Manual: 'PL1-PL2,PL3-PL4' for specific combinations
+
+    Returns:
+        str or list:
+            - 'all' if the automatic combination (`all`) is requested
+            - list of lists for manual: [['PL1', 'PL2'], ['PL3', 'PL4']]
+
+    Notes:
+        - Comma separates different combination groups
+        - Dash separates experiments within a combination
+        - Used by clustering workflow to determine dataset groupings
+    """
+
     if user_entry.lower() == 'all':
         return user_entry.lower()
     else:
@@ -559,6 +806,28 @@ def group_combos(user_entry):
 
 
 def argument_processing(user_args):
+    """
+    Apply final processing to validated arguments.
+
+    Dispatches specific argument types to appropriate parsing functions for
+    final format conversion. Handles experiment specifications, channel
+    declarations, and group combinations.
+
+    Args:
+        user_args (dict): Validated arguments from argument_check()
+
+    Returns:
+        dict: Fully processed arguments ready for workflow execution
+        Modifies user_args dictionary in-place
+
+    Processing Steps:
+        1. experiment_prefixes → process_complex_tuples()
+        2. rename_columns → process_complex_tuples()
+        3. channels_mnar/mar → special_tuples()
+        4. interlaced_reconstitution → special_tuples()
+        5. group_combinations → group_combos()
+    """
+
     spec_tuples = ['channels_mnar', 'channels_mar', 'interlaced_reconstitution']
     for k in user_args.keys():
         if k == 'experiment_prefixes' or k == 'rename_columns':
@@ -573,6 +842,32 @@ def argument_processing(user_args):
 
 
 def checkargs(arguments):
+    """
+    Perform subparser-specific argument validation and processing.
+
+    Validates required argument combinations for specific workflows and
+    handles clustering input file expansion via glob patterns.
+
+    Args:
+        arguments (Namespace): Parsed arguments from argparse
+
+    Returns:
+        Namespace: Validated and potentially modified arguments
+        - Prints file lists for clustering workflow
+        - Modifies arguments.input for clustering (glob expansion)
+    Raises:
+        SystemExit: If required arguments are missing or files are not found
+
+    Workflow-Specific Checks:
+        data_prep:
+            - If data_type='psms': experiment_prefixes required
+            - If data_type='protein_data': search_engine required
+
+        clustering:
+            - Expands the input glob pattern to the list of matching files
+            - Validates at least one file matches the pattern
+            - Prints list of files to be processed
+    """
     # print('checkargs', arguments)
     if arguments.subparser_name == 'data_prep':
         if arguments.data_type == 'psms':
@@ -599,6 +894,28 @@ def checkargs(arguments):
 
 
 def arguments():
+    """
+    Main argument parsing entry point for LOPIT Analyst CLI.
+
+    Orchestrates the complete argument parsing workflow:
+    1. Parse command-line arguments via argparse
+    2. Perform subparser-specific checks
+    3. Convert to dictionary format
+    4. Validate and process all arguments
+    5. Print final cleaned arguments
+
+    Returns:
+        dict: Fully validated and processed arguments ready for workflow execution
+        - Prints validation messages during processing
+        - Prints final cleaned argument dictionary
+        - May exit with error if validation fails
+
+    Notes:
+        - All validation errors result in SystemExit with error messages
+        - Complex argument formats parsed into usable Python structures
+        - File paths converted to absolute paths
+        - Default values applied for optional parameters
+    """
     args = parser.parse_args()
     _ = checkargs(args)
     dic_args = vars(args)

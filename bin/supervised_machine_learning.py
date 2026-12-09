@@ -4,6 +4,7 @@ import sys
 import svm
 import rf
 import time
+import random
 import lopit_utils
 import numpy as np
 import pandas as pd
@@ -15,8 +16,38 @@ import utilities_locpro as utils_pro
 from sklearn.metrics import accuracy_score
 from sklearn.feature_selection import SelectKBest, f_classif
 
+"""
+Supervised machine learning workflow for protein subcellular localization prediction.
+
+This module orchestrates training and prediction using SVM, Random Forest, and
+Stacking Ensemble classifiers. Implements probability calibration, SMOTE-based
+data augmentation, feature selection, and comprehensive model evaluation with
+classification reports.
+"""
+
+seed=79
+np.random.seed(seed)
+random.seed(seed)
+
+# NOTE: For full reproducibility, set n_jobs=1 when calling classification functions.
+# When n_jobs > 1, parallel processing may introduce non-determinism due to thread
+# scheduling, even with random seeds set. This is a known limitation of sklearn's
+# parallel grid search.
+
+
 
 def majority_rule(row, min_count):
+    """
+    Determine consensus prediction based on a minimum vote threshold.
+
+    Args:
+        row (array-like): Predictions from multiple models
+        min_count (int): Minimum number of votes required for consensus
+
+    Returns:
+        str: Most common prediction if meets the threshold, else 'unknown'
+    """
+
     counter = Counter(row)
     most_common_value, count = counter.most_common(1)[0]
     return most_common_value if count >= min_count else 'unknown'
@@ -26,6 +57,24 @@ def model_predictions(best_model,
                       X_train, X_val, X_test, X_val_probs,
                       y_test, unseen_array, markers_rev,
                       model_name, dataset_name):
+    """
+    Generate predictions and probabilities for all data partitions.
+
+    Args:
+        best_model: Trained classifier model
+        X_train (array): Training features
+        X_val (array): Validation features
+        X_test (array): Test features
+        X_val_probs (array or None): Calibrated validation probabilities
+        y_test (array): Test labels for evaluation
+        unseen_array (array): Features for proteins without known labels
+        markers_rev (dict): Mapping from encoded labels to marker names
+        model_name (str): Classifier name ('SVM', 'RF', 'STACK')
+        dataset_name (str): Dataset identifier
+
+    Returns:
+        dict: Predictions and probabilities for train/val/test/unseen partitions
+    """
 
     preds_probs = predict_and_evaluate(best_model=best_model,
                                        X_train=X_train,
@@ -49,6 +98,23 @@ def predict_and_evaluate(best_model, X_train, X_val,
                          X_val_probs, X_test,
                          y_test, markers_rev,
                          model_name, dataset_name):
+    """
+    Predict on train/val/test sets and generate a classification report.
+
+    Args:
+        best_model: Trained classifier model
+        X_train (array): Training features
+        X_val (array): Validation features
+        X_val_probs (array or None): Calibrated validation probabilities
+        X_test (array): Test features
+        y_test (array): True test labels
+        markers_rev (dict): Mapping from encoded labels to marker names
+        model_name (str): Classifier name
+        dataset_name (str): Dataset identifier
+
+    Returns:
+        dict: Predictions, probabilities, and test accuracy for all partitions
+    """
 
     # Predict and evaluate using test
     y_test_pred = best_model.predict(X_test)
@@ -94,6 +160,30 @@ def reconstitute_dfs(X_train_prob, y_train_pred, train_indices,
                      unseen_indices, unseen_prob, unseen_pred,
                      markers_rev, original_markers,
                      model_name, threshold):
+    """
+    Merge predictions and probabilities into unified DataFrames for all partitions.
+
+    Args:
+        X_train_prob (array): Training prediction probabilities
+        y_train_pred (array): Training predictions
+        train_indices (list): Accessions used in training
+        X_val_prob (array or None): Validation probabilities (calibrated)
+        y_val_pred (array or None): Validation predictions
+        val_indices (list): Accessions used in calibration
+        X_test_prob (array): Test prediction probabilities
+        y_test_pred (array): Test predictions
+        test_indices (list): Accessions used in testing
+        unseen_indices (list): Accessions without known labels
+        unseen_prob (array): Unseen prediction probabilities
+        unseen_pred (array): Unseen predictions
+        markers_rev (dict): Encoded label to marker name mapping
+        original_markers (DataFrame): Original marker annotations
+        model_name (str): Classifier name
+        threshold (float): Minimum probability threshold for assignment
+
+    Returns:
+        DataFrame: Subset of columns with predictions and probabilities
+    """
 
     if X_val_prob is None:
         suffix = 'uncalibrated'
@@ -154,17 +244,27 @@ def reconstitute_dfs(X_train_prob, y_train_pred, train_indices,
     final_cat = merged_df[~merged_df.index.str.startswith('SM')]
     final_cat.to_csv(f'{model_name}_extended_data.without.SM.tsv',
                      sep='\t', index=True)
+
     # return only predictions and probabilities
-    if model_name == 'RF':
-        return final_cat.loc[:, ['used in',
-                                 f'{model_name}.{threshold}_pred',
-                                 f'{model_name}.pred_best_prob_{suffix}']]
+    if model_name == 'RF': # to avoid redundant information
+        return final_cat.loc[:, [f'used in',
+                             f'{model_name}.{threshold}_pred',
+                             f'{model_name}.pred_best_prob_{suffix}']]
     else:
         return final_cat.loc[:, [f'{model_name}.{threshold}_pred',
-                                 f'{model_name}.pred_best_prob_{suffix}']]
-
+                             f'{model_name}.pred_best_prob_{suffix}']]
 
 def ensemble_best_params(df):
+    """
+    Extract the best hyperparameters for each base classifier for ensemble.
+
+    Args:
+        df (DataFrame): Best parameters with 'Classifier', 'Parameter', 'Value' columns
+
+    Returns:
+        dict: Nested structure {classifier_name: {param_name: value}}
+    """
+
     df.reset_index(inplace=True)
     dic ={}
     for i, group in df.groupby('Classifier', as_index=True):
@@ -172,73 +272,28 @@ def ensemble_best_params(df):
         dic[i] = d
     return dic
 
-
-'''def selected_features(X_train, X_val, X_test, y_train,
-                      unseen, cont_cols, cat_cols, cont_to_keep,
-                      select_features):
-    # reconstitute df
-    if cat_cols:
-        all_columns = cont_cols + cat_cols
-    else:
-        all_columns = cont_cols
-
-    x_df = pd.DataFrame(X_train, columns=all_columns)
-    if X_val is not None:
-        x_vdf = pd.DataFrame(X_val, columns=all_columns)
-    x_tdf = pd.DataFrame(X_test, columns=all_columns)
-    unseen = pd.DataFrame(unseen, columns=all_columns)
-
-    # Ensure y_train is 1D array
-    if len(y_train.shape) > 1:
-        y_train = y_train.flatten()
-
-    # keep only continuous columns for selection and select features
-    if cont_to_keep:
-        cocols = [col for col in cont_cols if
-                  not col in cont_to_keep]
-    else:
-        cocols = cont_cols
-
-    # df with cols to select from
-    x = x_df.loc[:, cocols]
-    selector = SelectKBest(score_func=f_classif,
-                           k=select_features)
-    selector.fit(x, y_train)
-    kept_cols = list(x.columns.values[selector.get_support()])
-    print(f'Columns kept for feature selection: {kept_cols}')
-    if cont_to_keep:
-        kept_cols.extend(cont_to_keep)
-    if cat_cols:
-        kept_cols.extend(cat_cols)
-
-    print(f'Columns kept for classification analyses: {kept_cols}')
-    to_drop = [col for col in all_columns if col not in kept_cols]
-
-    #  drop selected columns
-    x_df.drop(labels=to_drop, axis=1, inplace=True)
-    if X_val is not None:
-        x_vdf.drop(labels=to_drop, axis=1, inplace=True)
-    x_tdf.drop(labels=to_drop, axis=1, inplace=True)
-    unseen.drop(labels=to_drop, axis=1, inplace=True)
-
-    # update x_train, x_val, x_test
-    x_train = x_df.to_numpy(copy=True)
-    if X_val is not None:
-        x_val = x_vdf.to_numpy(copy=True)
-    x_test = x_tdf.to_numpy(copy=True)
-    unseen = unseen.to_numpy(copy=True)
-
-    args_2_update = {'X_train': x_train,
-                    'X_val': x_val,
-                    'X_test': x_test,
-                    'unseen_data': unseen,
-                    'kept_columns': kept_cols}
-    return args_2_update'''
-
-
 def selected_features(X_train, X_val, X_test, y_train,
                       unseen_array, unseen_df, cont_cols, cat_cols,
                       cont_to_keep, select_features):
+    """
+    Apply SelectKBest feature selection to continuous variables.
+
+    Args:
+        X_train (array): Training features
+        X_val (array): Validation features
+        X_test (array): Test features
+        y_train (array): Training labels
+        unseen_array (array): Unseen features
+        unseen_df (DataFrame): Unseen data with column names
+        cont_cols (list): Continuous column names
+        cat_cols (list): Categorical column names
+        cont_to_keep (list or None): Continuous columns to always retain
+        select_features (int): Number of features to select via f_classif
+
+    Returns:
+        dict: Updated arrays and metadata with selected features
+    """
+
     # reconstitute df
     all_columns = cont_cols + cat_cols
     dfs = {'x_df': pd.DataFrame(X_train, columns=all_columns),
@@ -314,11 +369,45 @@ def supervised_clustering(odf, markers_df,
                           feature_selection, catcols, cocols, cocols_to_keep,
                           outname, sampling_strategy, n_jobs,
                           calibration, training_size,
-                          test_size, calibration_size, augment_calibration):
+                          test_size, calibration_size, augment_calibration,
+                          svm_params, rf_params,
+                          random_seed=seed):
+    """
+    Train SVM, RF, and Stacking classifiers and generate predictions.
+
+    Args:
+        odf (DataFrame): Input data with features and 'Accession' column
+        markers_df (DataFrame): Known marker annotations
+        threshold (float): Minimum probability for class assignment
+        accuracy_threshold (float): Minimum accuracy threshold (unused)
+        smote_type (str): SMOTE variant ('Smote', 'BorderlineSmote', 'SmoteNC')
+        accessory_file (str or None): Additional file to merge with predictions
+        scaling (bool): Whether to scale features
+        scaling_method (str): Scaler type ('RobustScaler', 'StandardScaler', etc.)
+        feature_selection (int or None): Number of features to select
+        catcols (list or None): Categorical column names
+        cocols (list): Continuous column names
+        cocols_to_keep (list or None): Continuous columns to always retain
+        outname (str): Output file prefix
+        sampling_strategy (str): SMOTE sampling strategy
+        n_jobs (int): Number of parallel jobs
+        calibration (bool): Whether to calibrate probabilities
+        training_size (float): Training set fraction
+        test_size (float): Test set fraction
+        calibration_size (float or None): Calibration set fraction
+        augment_calibration (bool): Apply SMOTE to calibration set
+        svm_params (dict): SVM hyperparameter grid
+        rf_params (dict): RF hyperparameter grid
+        random_seed (int): Random seed for reproducibility
+
+    Returns:
+        None
+    """
 
     # sml classification
     print('Beginning of supervised learning classification ...',
           sep=' ', end='\n', file=sys.stdout, flush=True)
+
 
     # create training, validation, and test sets
     # Prepare the input data
@@ -352,7 +441,8 @@ def supervised_clustering(odf, markers_df,
                                      train_size=training_size,
                                      test_size=test_size,
                                      calibration_size=calibration_size,
-                                     augment_calibration=augment_calibration)
+                                     augment_calibration=augment_calibration,
+                                     random_seed=random_seed)
 
     # pre-split and get synthetic markers
     prepared_data= data_ready.prepare()
@@ -418,14 +508,15 @@ def supervised_clustering(odf, markers_df,
 
     filtered_args = {k: v for k, v in working_args.items()
                      if k in ["X_train", "y_train", "X_val", "y_val"]}
-    argsadd = {'n_jobs': n_jobs, 'calibration': calibration}
+    argsadd = {'n_jobs': n_jobs, 'calibration': calibration, 'random_seed': random_seed}
     filtered_args.update(argsadd)
-
     #
+    if 'marker' in odf.columns:
+        odf.drop(labels='marker', axis=1, inplace=True)
     results = [odf, markers_df]
     best_params = []
     accuracies = {}
-    for classifier in ['SVM', 'RF', 'STACK']:# -> stack gives the best results
+    for classifier in ['SVM', 'RF', 'STACK']:# -> stack provides the best results
         print(f'Training {classifier} classifier ...')
         try:
             os.mkdir(classifier)
@@ -434,11 +525,15 @@ def supervised_clustering(odf, markers_df,
             pass
         os.chdir(classifier)
         if classifier == 'RF':
-            best_model, best_param, X_val_probs, s = rf.rf_hyperparams(**filtered_args)
+            best_model, best_param, X_val_probs, s = rf.rf_hyperparams(**filtered_args,
+                                                                       params=rf_params)
             accuracies[f'{classifier}_train'] = s['accuracy_train']
+            print('best parameters for RF classifier:\n', best_param, '\n')
         elif classifier == 'SVM':
-            best_model, best_param, X_val_probs, s = svm.svm_hyperparams(**filtered_args)
+            best_model, best_param, X_val_probs, s = svm.svm_hyperparams(**filtered_args,
+                                                                         params=svm_params)
             accuracies[f'{classifier}_train'] = s['accuracy_train']
+            print('best parameters for SVM classifier:\n', best_param, '\n')
         else: # ensemble of SVM, RF
             bparam = pd.concat(best_params) # best parameters by model
             best_param_4_ensemble = ensemble_best_params(df=bparam)
@@ -493,11 +588,12 @@ def supervised_clustering(odf, markers_df,
                                            columns=['accuracy'])
     accuracies_df.to_csv(f'{outname}_accuracies.by.classifier.tsv',
                          sep='\t', index=True)
-    #
+
     final_df = reduce(lambda left, right: pd.merge(left, right,
                                                    left_index=True,
                                                    right_index=True,
                                                    how='left'), results)
+
     final_df['marker'] = final_df['marker'].fillna(value='unknown')
 
     # if svm and rf are both present (for debug):
@@ -524,7 +620,22 @@ def supervised_clustering(odf, markers_df,
     print('Finished')
     return None
 
-def marker_checkup(entry):
+def marker_checkup(main_df, entry):
+    """
+    Validate the marker file format, check for duplicates, and verify marker counts.
+
+    Args:
+        main_df (DataFrame): Main proteomics data
+        entry (str or None): Path to the marker file
+
+    Returns:
+        DataFrame: Formatted marker annotations
+
+    Raises:
+        SystemExit: If the marker file is invalid, missing required columns, has
+        duplicates, or insufficient markers per class (minimum 10 required)
+    """
+
     if entry is not None and os.path.isfile(entry):
         markers_map = pd.read_csv(entry, sep='\t', header=0)
         cnames = markers_map.columns.to_list()
@@ -534,6 +645,14 @@ def marker_checkup(entry):
                   "'Accession' or 'marker', or both. Exiting program ...",
                   sep=' ', end='\n', file=sys.stdout, flush=True)
             sys.exit(-1)
+
+        # check duplicate in marker accessions
+        check_dups(markers_map, 'marker')
+
+        # check that known markers intersect with main df accessions
+        mf = lopit_utils.accesion_checkup(main_df.copy(deep=True),
+                                          markers_map, ftype='marker file')
+
     else:
         print('Declared marker file does NOT exist. Exiting program...',
                sep=' ', end='\n', file=sys.stdout, flush=True)
@@ -553,6 +672,19 @@ def marker_checkup(entry):
 
 
 def markers_format(markersmap):
+    """
+    Format marker names and validate class count.
+
+    Args:
+        markersmap (DataFrame): Marker annotations with 'marker' column
+
+    Returns:
+        DataFrame: Formatted marker annotations
+
+    Raises:
+        SystemExit: If more than 50 marker classes (palette limit)
+    """
+
     markersmap.marker.replace(' |-', '_', regex=True, inplace=True)
     vals = list(markersmap['marker'].unique())
     vals.remove('unknown')
@@ -567,8 +699,87 @@ def markers_format(markersmap):
     return markersmap
 
 
+def check_dups(df, fcase):
+    """
+    Check for duplicate accessions in the input file.
+
+    Args:
+        df (DataFrame): Data with 'Accession' column
+        fcase (str): File case description for the error message
+
+    Returns:
+        None
+
+    Raises:
+        SystemExit: If duplicate accessions are found
+    """
+
+    all_accs = df['Accession'].to_list()
+    tmp, dups = [], []
+    for acc in all_accs:
+        if not acc in tmp:
+            tmp.append(acc)
+        else:
+            dups.append(acc)
+    if dups:
+        print(f'The following accessions are duplicated in the {fcase} '
+              f'input file:\n{dups}\n'
+              'Exiting program ...', sep='\n', file=sys.stdout, flush=True)
+        sys.exit(-1)
+    return None
+
+def convert_to_correct_type(value_list):
+    """
+    Convert string numbers to appropriate numeric types.
+
+    Args:
+        value_list (list): Values to convert (strings, floats, ints)
+
+    Returns:
+        list: Converted values (int for whole numbers, float otherwise, str if non-numeric)
+    """
+
+    converted = []
+    for v in value_list:
+        if isinstance(v, str):
+            v = v.strip()
+            try:
+                num = float(v)
+                # Convert to int if it's a whole number
+                converted.append(int(num) if num.is_integer() else num)
+            except ValueError:
+                converted.append(v)
+        elif isinstance(v, float) and v.is_integer():
+            # Convert float to int if it's a whole number
+            converted.append(int(v))
+        else:
+            converted.append(v)
+    return converted
+
+
+
 def prep(infile, fileout, markers_file, additional_file,
-         cat_cols, cont_cols, cont_keep):
+         cat_cols, cont_cols, cont_keep, hyperparams):
+    """
+    Prepare and validate input files for the supervised learning workflow.
+
+    Args:
+        infile (str): Path to the main proteomics data file
+        fileout (str): Output directory suffix
+        markers_file (str): Path to the marker annotations file
+        additional_file (str or None): Path to the accessory file to merge
+        cat_cols (str or None): Path to file with categorical column names
+        cont_cols (str): Path to file with continuous column names
+        cont_keep (str or None): Path to file with continuous columns to always retain
+        hyperparams (str): Path to the hyperparameter configuration file
+
+    Returns:
+        dict: Validated and loaded data including dataframes, column lists, and
+        hyperparameters
+
+    Raises:
+        SystemExit: If validation fails for any input file or configuration
+    """
 
     df = pd.read_csv(infile, sep='\t', header=0)
     if 'Accession' not in df.columns:
@@ -576,8 +787,11 @@ def prep(infile, fileout, markers_file, additional_file,
               'Exiting program ... ')
         sys.exit(-1)
 
+    # ensure that there are no duplicate accessions in input df
+    check_dups(df, fcase='proteomics')
+
     # check markers
-    markers_df = marker_checkup(markers_file)
+    markers_df = marker_checkup(df, markers_file)
 
     # get data features for classification
     wrong_cols = []
@@ -612,6 +826,57 @@ def prep(infile, fileout, markers_file, additional_file,
     else:
         acc_file = None
 
+    # parse the hyperparameters and segregate them by classifier
+    padf = pd.read_csv(hyperparams, sep='\t', header=0)
+    required = ['SVM--classifier__C', 'SVM--classifier__gamma',
+                'SVM--classifier__kernel', 'SVM--classifier__class_weight',
+                'SVM--classifier__decision_function_shape',
+                'SVM--classifier__probability', 'RF--classifier__n_estimators',
+                'RF--classifier__max_depth', 'RF--classifier__min_samples_split',
+                'RF--classifier__min_samples_leaf', 'RF--classifier__max_features',
+                'RF--classifier__class_weight', 'RF--classifier__bootstrap']
+    if not 'Model-parameter' in padf.columns.to_list():
+        print('The hyperparameters file does not contain a column labeled as '
+              '`Model-parameter`. Exiting program ... ', sep=' ', end='\n',
+              file=sys.stdout, flush=True)
+        sys.exit(-1)
+    parpres = padf['Model-parameter'].to_list()
+    intesection = [p for p in parpres if p in required]
+    if len(intesection) == len(required) == len(parpres): # no additional params accepted
+        paramdic = {}
+        padf[['model', 'parameter']] = padf[
+            'Model-parameter'].str.split('--', expand=True)
+        value_cols = [col for col in padf.columns
+                      if col not in ['Model-parameter', 'model', 'parameter']]
+        for _, row in padf.iterrows():
+            main_key = f"{row['model'].lower()}_params"
+            param_parts = row['parameter'].split('-')
+            values = row[value_cols].tolist()
+            value = values[0] if len(values) == 1 else values
+            value = [v for v in value if pd.notna(v)]
+            value = convert_to_correct_type(value)
+
+            # Convert to appropriate types
+            if all(v in ['True', 'False', 'TRUE', 'FALSE'] for v in value):
+                value = [v.lower() == 'true' for v in value]
+
+            paramdic.setdefault(main_key, {})
+            current_dict = paramdic[main_key]
+            # Navigate or create nested structure
+            for part in param_parts[:-1]:
+                if part not in current_dict:
+                    current_dict[part] = {}
+                current_dict = current_dict[part][value]
+
+            # Set the final value
+            current_dict[param_parts[-1]] = value
+    else:
+        print(f'The hyperparameters file does not contain the required or there '
+              f'are unsupported parameters:\n{required}.\n'
+              f'Exiting program ... ', sep=' ', end='\n',
+              file=sys.stdout, flush=True)
+        sys.exit(-1)
+
     # create a new dir to host the prediction outputs
     cwd = os.getcwd()
     newdir = os.path.join(cwd, f'Step6__SML_predictions_{fileout}')
@@ -623,18 +888,51 @@ def prep(infile, fileout, markers_file, additional_file,
     newdir = os.path.abspath(newdir)
     os.chdir(newdir)
     return {'df': df,
-           'markers_df': markers_df,
-           'continuous_columns': cocols,
-           'categorical_columns': catcols,
-           'continuous_to_keep': force_to_keep,
-           'additional_file': acc_file}
+            'markers_df': markers_df,
+            'continuous_columns': cocols,
+            'categorical_columns': catcols,
+            'continuous_to_keep': force_to_keep,
+            'additional_file': acc_file,
+            'svm_params': paramdic['svm_params'],
+            'rf_params': paramdic['rf_params']}
 
 
 def prediction(main_df, balance_method, scaling, scaling_method,
                threshold, markers_df, cont_cols, cat_cols, cont_keep,
                feature_selection, additional_file, outname, sampling_strategy,
                n_jobs, calibration, training_fraction, test_fraction,
-               calibration_fraction, augment_calibration):
+               calibration_fraction, augment_calibration, svm_params, rf_params,
+               random_seed=seed):
+    """
+    Main prediction function orchestrating supervised learning workflow.
+
+    Args:
+        main_df (DataFrame): Input proteomics data
+        balance_method (str): SMOTE variant for data augmentation
+        scaling (bool): Whether to scale features
+        scaling_method (str): Scaler type
+        threshold (float): Minimum probability for class assignment
+        markers_df (DataFrame): Known marker annotations
+        cont_cols (list): Continuous column names
+        cat_cols (list or None): Categorical column names
+        cont_keep (list or None): Continuous columns to always retain
+        feature_selection (int or None): Number of features to select
+        additional_file (str or None): Accessory file to merge
+        outname (str): Output file prefix
+        sampling_strategy (str): SMOTE sampling strategy
+        n_jobs (int): Number of parallel jobs
+        calibration (bool): Whether to calibrate probabilities
+        training_fraction (float): Training set fraction
+        test_fraction (float): Test set fraction
+        calibration_fraction (float or None): Calibration set fraction
+        augment_calibration (bool): Apply SMOTE to calibration set
+        svm_params (dict): SVM hyperparameter grid
+        rf_params (dict): RF hyperparameter grid
+        random_seed (int): Random seed
+
+    Returns:
+        str: 'Program has finished'
+    """
     print('Starting parallel prediction\n')
 
     start= time.time()
@@ -660,7 +958,10 @@ def prediction(main_df, balance_method, scaling, scaling_method,
                           training_size=training_fraction,
                           test_size=test_fraction,
                           calibration_size=calibration_fraction,
-                          augment_calibration=augment_calibration)
+                          augment_calibration=augment_calibration,
+                          svm_params=svm_params,
+                          rf_params=rf_params,
+                          random_seed=random_seed)
     end = time.time()
     formatted_end = time.strftime("%H:%M:%S", time.localtime(end))
     print(f"End time: {formatted_end}")
@@ -720,7 +1021,8 @@ if __name__ == '__main__':
          'm29': "Proportion of samples for training the model (value between 0,1). "
                 "Default: 0.75",
          'm30': "Apply data augmentation to calibration set. When set to true the\n"
-                "sampling_strategy declared will be used. Default: False"
+                "sampling_strategy declared will be used. Default: False",
+         'm31': "Random seed for reproducibility (integer). Default: 79"
          }
 
 
@@ -745,6 +1047,7 @@ if __name__ == '__main__':
     parser.add_argument('-tt', '--training_fraction', type=float, help=m['m29'], default=0.75)
     parser.add_argument('-cs', '--calibration_fraction', type=float, help=m['m28'], default=None)
     parser.add_argument('-acs', '--augment_calibration_set', type=bool, help=m['m30'], default=False)
+    parser.add_argument('-rs', '--random_seed', type=int, help=m['m31'], default=79)
 
 
     args = parser.parse_args()
@@ -797,4 +1100,5 @@ if __name__ == '__main__':
                              training_fraction=args.training_fraction,
                              test_fraction=args.test_fraction,
                              calibration_fraction=args.calibration_fraction,
-                             augment_calibration=args.augment_calibration_set)
+                             augment_calibration=args.augment_calibration_set,
+                             random_seed=args.random_seed)

@@ -7,8 +7,25 @@ import pandas as pd
 import lopit_utils
 import psm_diagnostics as dia
 
+"""
+Data filtering and quality control for LOPIT PSM data.
+
+This module performs multi-level filtering on Proteome Discoverer PSM output
+to retain high-quality quantification data. Applies thresholds for
+PSM ambiguity, contaminants, isolation interference, SPS mass matches, and
+reporter ion signal-to-noise ratios.
+"""
+
 
 def safe_gard():
+    """
+    Provide default fill values for missing PSM data to ensure filtering.
+
+    Returns:
+        dict: Column names mapped to default values that trigger elimination
+            in downstream filtering conditions
+    """
+
     dic = {'Quan.Info': '', 'Marked.as': '',
            'Number.of.Protein.Groups': 100, 'Rank': 100,
            'Search.Engine.Rank': 100, 'Concatenated.Rank': 100,
@@ -18,6 +35,22 @@ def safe_gard():
 
 
 def df_reduction(odf, exclude, sn_value):
+    """
+    Apply stringent quality filters to PSM data.
+
+    Filters PSMs based on ambiguity, contaminants, protein group uniqueness,
+    search engine ranks, isolation interference, SPS mass matches, ion injection
+    time, and reporter signal-to-noise ratio.
+
+    Args:
+        odf (DataFrame): Original PSM data from Proteome Discoverer
+        exclude (str): Taxon name to exclude (e.g., host species), or ';' to bypass
+        sn_value (float): Minimum average reporter signal-to-noise threshold
+
+    Returns:
+        DataFrame: Filtered PSMs passing all quality criteria
+    """
+
     df = odf.copy(deep=True)
     original = summary_stats(df, 'Master.Protein.Accessions', 'Pre',
                              'original')
@@ -28,7 +61,7 @@ def df_reduction(odf, exclude, sn_value):
     nonnan = summary_stats(df, 'Master.Protein.Accessions', 'Post',
                            'with Master Protein identification')
 
-    #   ---  conditions for data to keep  ---   #
+    # --- conditions for data to keep --- #
     k = (
         (df['PSM.Ambiguity'] == 'Unambiguous') &  # retain only unambiguous PSMs
         (df['Contaminant'] == False) &  # PSMs annotated as contaminants
@@ -70,6 +103,20 @@ def df_reduction(odf, exclude, sn_value):
 
 
 def summary_stats(df, col, bname, m):
+    """
+    Calculate unique protein counts per experiment for filtering reports.
+
+    Args:
+        df (DataFrame): PSM data with 'Experiment' column
+        col (str): Column name to count unique values (typically
+        'Master.Protein.Accessions')
+        bname (str): Base name for status label ('Pre' or 'Post')
+        m (str): Message describing the filtering stage
+
+    Returns:
+        DataFrame: Unique protein counts per experiment with a status label
+    """
+
     grp = df.groupby('Experiment')
     # f = pd.DataFrame(grp[col].apply(lambda x: len(x)))
     u = pd.DataFrame(grp[col].apply(lambda x: len(set(x))))
@@ -80,6 +127,17 @@ def summary_stats(df, col, bname, m):
 
 
 def remove_cols_mval(df, threshold):
+    """
+    Remove columns that exceed the missing value threshold.
+
+    Args:
+        df (DataFrame): PSM data
+        threshold (float): Maximum fraction of missing values allowed (0-1)
+
+    Returns:
+        DataFrame: Data with high-missing-value columns removed
+    """
+
     ls = []
     for col in df.columns.to_list():
         size = len(df[col])
@@ -97,6 +155,17 @@ def remove_cols_mval(df, threshold):
 
 
 def missing_values_calculation(df, verbosity):
+    """
+    Calculate missing value statistics for TMT reporter ion channels.
+
+    Args:
+        df (DataFrame): Filtered PSM data with TMT quantification columns
+        verbosity (bool): If True, write per-experiment output files
+
+    Returns:
+        DataFrame: PSM data with missing value metrics calculated
+    """
+
     dfs = []
     for experiment, subdf in df.groupby('Experiment'):
         subdf.dropna(axis=1, how='all', inplace=True)
@@ -119,6 +188,17 @@ def missing_values_calculation(df, verbosity):
 
 
 def does_exclude_exists(df, exclude):
+    """
+    Validate that specified taxon exclusion string exists in PSM data.
+
+    Args:
+        df (DataFrame): PSM data with 'Marked.as' column
+        exclude (str): Taxon name to check, or ';' to bypass validation
+
+    Returns:
+        bool: True if exclude string found or bypass enabled, False otherwise
+    """
+
     if exclude == ';':  # force bypass
         return True
     my_series = list(set(df['Marked.as'].str.contains(exclude).to_list()))
@@ -129,13 +209,30 @@ def does_exclude_exists(df, exclude):
         else:
             print('Error: taxon name does not exist in PSMs file')
             print(f'Available values in Marked.as: {df["Marked.as"].unique()[:10]}')
-            return False  # Don't exit, let caller handle
+            return False  # Don't exit, let the caller handle
     except Exception as e:
         print(f'Error checking taxon name: {e}')
     return True  # Allow bypass on error
 
 
 def run_data_filter(arg1, density, fileout, outname, exclude, sn_value):
+    """
+    Main orchestration function for PSM filtering workflow.
+
+    Applies quality filters, validates taxon exclusion, generates comparative
+    diagnostic plots, calculates missing values, and writes filtered output.
+
+    Args:
+        arg1 (str or DataFrame): Path to the PSM file or the preloaded DataFrame
+        density (bool or str): Whether to generate density plots
+        fileout (bool or str): Whether to write intermediate output files
+        outname (str): Output name prefix for directory and files
+        exclude (str or None): Taxon name to exclude, or None/'other' to bypass
+        sn_value (float): Minimum average reporter signal-to-noise threshold
+
+    Returns:
+        DataFrame: Filtered PSM data with missing value calculations
+    """
 
     print('\n*** - Beginning of data filtering workflow - ***\n')
     directory = lopit_utils.create_dir('Step2_',
@@ -152,6 +249,7 @@ def run_data_filter(arg1, density, fileout, outname, exclude, sn_value):
     else:
         pre_parsed_psm = pd.read_csv(arg1, sep='\t', header=0,
                                      engine='python')
+    lopit_utils.check_names(pre_parsed_psm['Experiment'].unique(), 'Experiment')
 
     # check if declared taxon name exists in 'Marked.as' field.
     pre_parsed_psm['Marked.as'] = pre_parsed_psm['Marked.as'].fillna(';')
@@ -197,7 +295,7 @@ def run_data_filter(arg1, density, fileout, outname, exclude, sn_value):
 #  ---  Execute  ---  #
 '''
 script.py <original PSM from PD> <density: True or False>
-PSM = <data_dir>\\Data\
+PSM = path\\to\\Data\
 PSM += \\Nov_2021_Mascot\\sample_20211127_PmarLOPIT_Mascot_multicon_PSMs.txt 
 density: False
 write file out: False

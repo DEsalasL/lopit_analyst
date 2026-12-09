@@ -1,4 +1,5 @@
 import gc
+import random
 import numpy as np
 from sklearn.model_selection import StratifiedKFold
 from sklearn.calibration import CalibratedClassifierCV
@@ -6,9 +7,32 @@ from sklearn.frozen import FrozenEstimator
 from sklearn.metrics import brier_score_loss, log_loss
 from sklearn.utils.class_weight import compute_class_weight, compute_sample_weight
 
+seed=79
+np.random.seed(seed)
+random.seed(seed)
 
+def calibrated_classifier(best_model, X_val, y_val, handle_imbalance, random_seed=seed):
+    """
+    Calibrate a classifier using either isotonic or sigmoid calibration methods.
 
-def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
+    Performs cross-validation to compare isotonic and sigmoid calibration methods,
+    selects the best performing method based on combined Brier score and log loss,
+    and returns a calibrated model fitted on the validation data.
+
+    Args:
+        best_model: Trained classifier model to be calibrated.
+        X_val (array-like): Validation feature matrix.
+        y_val (array-like): Validation target labels.
+        handle_imbalance (bool): Whether to compute and use sample weights for class
+        imbalance.
+        random_seed (int, optional): Random seed for reproducibility. Defaults to seed.
+
+    Returns:
+        tuple: A tuple containing:
+            - calibrated_model (CalibratedClassifierCV): The fitted calibrated classifier
+            using the best method.
+            - val_probs (ndarray): Unbiased probability predictions for the validation set.
+    """
 
     print('Calibrating the Classifier ...')
 
@@ -24,9 +48,8 @@ def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
     else:
         sample_weights = None
 
-
     # Cross-validation for comparing methods to avoid leakage
-    cv_strategy = StratifiedKFold(n_splits=3, shuffle=True, random_state=41)
+    cv_strategy = StratifiedKFold(n_splits=3, shuffle=True, random_state=random_seed)
 
     isotonic_scores = []
     sigmoid_scores = []
@@ -60,20 +83,22 @@ def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
             test_weights = None
 
         # Isotonic calibration
+        cv_isotonic = StratifiedKFold(n_splits=2, shuffle=True,
+                                      random_state=random_seed)
         calibrated_isotonic = CalibratedClassifierCV(
             estimator=FrozenEstimator(best_model),
-            method='isotonic',
-            cv=2)
+            method='isotonic', cv=cv_isotonic)
         calibrated_isotonic.fit(X_cal_train, y_cal_train,
                                 sample_weight=fold_sample_weights)
         prob_isotonic = calibrated_isotonic.predict_proba(X_cal_test)
         val_probs_isotonic[test_idx] = prob_isotonic
 
         # Sigmoid calibration
+        cv_sigmoid = StratifiedKFold(n_splits=2, shuffle=True,
+                                     random_state=random_seed)
         calibrated_sigmoid = CalibratedClassifierCV(
             estimator=FrozenEstimator(best_model),
-            method='sigmoid',
-            cv=2)
+            method='sigmoid', cv=cv_sigmoid)
         calibrated_sigmoid.fit(X_cal_train, y_cal_train,
                                sample_weight=fold_sample_weights)
         prob_sigmoid = calibrated_sigmoid.predict_proba(X_cal_test)
@@ -105,7 +130,7 @@ def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
     # apply best calibration method
     cv_strategy = StratifiedKFold(n_splits=3,
                                   shuffle=True,
-                                  random_state=42)
+                                  random_state=random_seed)
 
     calibrated_model = CalibratedClassifierCV(estimator=FrozenEstimator(best_model),
                                             method=best_method,
@@ -123,7 +148,7 @@ def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
     calibrated_model.fit(X_val, y_val)
     gc.collect()
     print('Calibration complete.')
-    # returning unbiased probabilities for validation set
+    # returning unbiased probabilities for the validation set
     if best_method == 'isotonic':
         return calibrated_model, val_probs_isotonic
     else:
@@ -131,6 +156,23 @@ def calibrated_classifier(best_model, X_val, y_val, handle_imbalance):
 
 
 def brier_score(y_cal_test, prob_method, sample_weight=None):
+    """
+    Calculate Brier score for binary or multi-class classification.
+
+    For binary classification, computes the Brier score using the positive class
+    probabilities.
+    For multi-class classification, computes the mean Brier score across all classes using
+    one-vs-rest approach.
+
+    Args:
+        y_cal_test (array-like): True labels.
+        prob_method (ndarray): Predicted probabilities.
+        sample_weight (array-like, optional): Sample weights. Defaults to None.
+
+    Returns:
+        float: The computed Brier score (lower is better).
+    """
+
     if prob_method.shape[1] == 2:
         score = brier_score_loss(y_cal_test, prob_method[:, 1],
                                  sample_weight=sample_weight)

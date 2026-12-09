@@ -62,7 +62,7 @@ conda activate lopit_analyst
   - Step 6. Supervised machine learning classification (sml)
 
 # Study case:
-To illustrate how to use the program,  the Perkinsus marinus dataset is used and is available at <data_dir>/PD3.1_14082024_example.  
+To illustrate how to use the program,  the Perkinsus marinus dataset is used. The example dataset PD3.1_14082024_example is available from the authors on request.  
 ### Experiment description:
 #### PL1 and PL2.  
 Trophozoites were lysed by nitrogen cavitation (hypotonic conditions: ~300 mOsm). The lysed material was separated in membrane and soluble fractions; the PL1 membrane fraction was separated with a self-established density gradient of iodixanol (16 % w:v) and the PL2 one was separated with a pre-formed density gradient. Fractions of each experiment were collected, pooled and each experiment was labeled with a TMT10plex.
@@ -78,7 +78,7 @@ The raw mass spectra were searched against 17278 non-redundant predicted protein
 
 # Preparation of input files 
 Recipes for preparing Perkinsus marinus input files
-- Source files are available at <data_dir>/PD3.1_14082024_example
+- Source files (example dataset PD3.1_14082024_example) are available from the authors on request
 ## Preparing PSMs file:
 ```
 lopit_analyst.py data_prep --data_type psms \
@@ -125,10 +125,10 @@ lopit_analyst.py data_prep --data_type protein_features \
                            --input Sequence_properties.tsv  \
                            --out_name Pmar
 ```
-Note: the 'targetp-pred.corr' column considers target-p predictions and phopius predictions (e.g., if protein does not have 'targetp-pred' prediction but does have 'phobius-SP', then the value for 'phobius-SP' is kept)
+Note: the 'targetp-pred.corr' column is 'SP' where TargetP predicts 'noTP' and Phobius predicts a signal peptide ('phobius-SP' is 'Y'); otherwise it equals 'targetp-pred'.
 ### Outputs produced: 
 Within newly created ‘Formatted_input_data_Pmar’ directory:
-- Pmar_PD31_14082024_paper2_formatted_protein_features.tsv
+- Pmar_formatted_protein_features.tsv
 
 -------------
 
@@ -219,6 +219,13 @@ Generally, missing values in proteomics are due to the stochastic nature of data
 
 - In the Perkinsus data, channels TMT126 (high density fraction) and TMT131N (cytosolic fraction) are expected to be MNAR. The remaining channels are expected to be MAR.  Note that after MV imputation, PSMs will be aggregated accordingly to their master protein accessions and experiment, 
  and given the experimental design we need to reconstitute the experiments PLO1 and PLO2, and PLN1 and PLN2 into single PLO and PLN experiments.  Aggregation uses PSMs median values.
+- KNN and MinDet are fitted on all PSMs of one experiment, without labels and before any train/test split, so the imputation is transductive.
+
+### Interlaced reconstitution (IRS):
+`--interlaced_reconstitution` joins two plexes of an experiment into one experiment by internal reference scaling (IRS). Each reconstituted experiment needs exactly two plexes whose names share a prefix and end in 1 and 2 (PLN1 and PLN2 above). The bridge channel is set with `-b/--bridge_channel` (default TMT131C) and must be measured in both plexes. Every row of a plex is multiplied by the geometric mean of the two bridge values divided by that plex's own bridge value. The bridge channels are then removed and each row is renormalised so that the TMT channels of both plexes together sum to 1.
+- IRS assumes the bridge channel of each plex holds the same pooled reference, so the bridge ratio estimates only the technical bias between plexes.
+- Rows found in only one plex are dropped; their number is printed per plex.
+- Factors for rows with little evidence (few PSMs, low bridge intensity) are noisy. The range of the factors, the rows with a non-finite factor (zero or missing bridge value), the rows with a factor of 0 (zero bridge value in the other plex, which sets this plex's values in that row to 0) and, at protein level, the rows from a single PSM are printed per plex.
 
 
 \#missing value imputation and aggregation of PSMs by master protein accession (protein level):
@@ -234,11 +241,11 @@ lopit_analyst.py imputation_aggregation --input Step3__DF_ready_for_mv_imputatio
                                         --interlaced_reconstitution 'PLN:PLN1,PLN2;PLO:PLO1,PLO2'
 ```
 ### Outputs produced: 
-Within newly created ‘Step4__PSM_Normalization_Pmar_acc’:
+Within newly created ‘Step4__PSM_Normalization_Pmar_protein_level’:
 #### Plots:
 - Comparative_boxplots.jpg
 - Comparative_boxplots-with_reconstitution.jpg
-- VennDiagramPLN2-PLN1-PLO2-PL2-PLO1-PL1.pdf
+- VennDiagramPL1-PL2-PLN1-PLN2-PLO1-PLO2.pdf (protein overlap between experiments; the name joins the sorted experiment names)
 #### Main output: 
 Missing value imputed PSMs and PSMs aggregated by accession separated by experiment: 
 - df_for_clustering_PL1.tsv, df_for_clustering_PL2.tsv, df_for_clustering_PLN.tsv, df_for_clustering_PLO.tsv
@@ -257,11 +264,11 @@ lopit_analyst.py imputation_aggregation --input Step3__DF_ready_for_mv_imputatio
                                         --interlaced_reconstitution 'PLN:PLN1,PLN2;PLO:PLO1,PLO2'
 ```
 ### Outputs produced: 
-Within newly created ‘Step4__PSM_Normalization_Pmar_acc’:
+Within newly created ‘Step4__PSM_Normalization_Pmar_peptide_level’:
 #### Plots:
 - Comparative_boxplots.jpg
 - Comparative_boxplots-with_reconstitution.jpg
-- VennDiagramPLN2-PLN1-PLO2-PL2-PLO1-PL1.pdf
+- VennDiagramPL1-PL2-PLN1-PLN2-PLO1-PLO2.pdf (protein overlap between experiments: each peptide counts as its protein)
 #### Main output: 
 Missing value imputed PSMs and PSMs aggregated by accession-psms (peptide level) separated by experiment: 
 - df_for_clustering_PL1.tsv, df_for_clustering_PL2.tsv, df_for_clustering_PLN.tsv, df_for_clustering_PLO.tsv
@@ -272,56 +279,62 @@ Missing value imputed PSMs and PSMs aggregated by accession-psms (peptide level)
 
 
 # Step 5. Dimensionality reduction and clustering (clustering)
-This step will carry out dimensionality reduction via tSNE and UMAP (both done on the TMT expression data), as well as unsupervised clustering using HDBSCAN (directly on the TMT expression data and on the UMAP embedding coordinates). There are several flags that are specific to each method that need to be declared in the command line. For more information type: lopit_analyst.py clustering -h
+This step carries out dimensionality reduction via PCA, t-SNE and UMAP on the TMT expression data, and unsupervised clustering with HDBSCAN (Euclidean and Manhattan distances) on the TMT expression data and on the 2-dimensional UMAP coordinates. There are several flags that are specific to each method. For more information type: lopit_analyst.py clustering -h
 
 \# Missing value imputation and aggregation of PSMs by master protein accession:
 ```
 lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_protein_level/df_for_clustering \
                             --out_name Pmar_protein_level \
                             --group_combinations all \
-                            --method_tsne exact \
-                            --perplexity 50 \
-                            --cluster_selection_epsilon 0.025 \
-                            --min_size 6 \
-                            --min_dist 0.25 \
-                            --pca True \
-                            --feature_projection True \
+                            --tsne_method exact \
+                            --tsne_perplexity 50 \
+                            --hdbscan_epsilon 0.025 \
+                            --hdbscan_min_size 6 \
+                            --umap_min_dist 0.25 \
                             --markers_file Pmar_385markers.19359.12112024.capitalized.tsv \
                             --protein_features Formatted_input_data_Pmar/Pmar_formatted_protein_features.tsv
 ```
 ### Outputs produced: 
-Within newly created ‘Step5__Clustering_Pmar_acc’:
-  New directories per each experiment combination and within each directory:
-- tSNE directory: <Experiment combination>_t-SNE.plot_2c_50.pdf
-- UMAP directory: <Experiment combination>_2-dims_UMAP_dim1_2cUMAP_dim2_2c.plot.pdf
-- HDBSCAN directory: persistence and stats by TMT expression data and UMAP. Experiment combination classification using Euclidean and Manhattan distances by TMT expression data and UMAP. Sumaries TMT expression data and UMAP.
-- Coordinates_ALL_<experiment_combination>_df.tsv: data containing tSNE, UMAP, HDBSCAN results
-- If protein features were provided the main output is Final_df_<experiment_combination>.tsv data containing tSNE, UMAP, HDBSCAN results and appended protein features. Otherwise, Coordinates_ALL_<experiment_combination>_df.tsv is the file to be used in the next step.
+Within newly created ‘Step5__Clustering_Pmar_protein_level’ (‘Step5__Clustering_<out_name>’), one directory per experiment combination (e.g., PL1PL2), containing 12 files:
+- PCA/PCA_results_<combination>.tsv: PCA coordinates (PC1, PC2, ...)
+- tSNE/tSNE_results_<combination>.tsv: 2-dimensional t-SNE coordinates
+- UMAP/UMAP_results_<combination>.tsv: 2-dimensional UMAP coordinates (UMAP_dim1_2c, UMAP_dim2_2c) and the multi-dimensional UMAP computed on the PCA coordinates (one dimension per PCA component)
+- HDBSCAN/HDBSCAN_CPU_results_<combination>.TMT.tsv and HDBSCAN/HDBSCAN_CPU_results_<combination>.UMAP_2-coord.tsv: HDBSCAN labels (cluster1, cluster2, ..., and 'unknown' for noise), membership probabilities and outlier scores for each distance, on the TMT expression data and on the 2-dimensional UMAP coordinates
+- HDBSCAN/Summary_<combination>_TMT.tsv and HDBSCAN/Summary_<combination>_UMAP.tsv: adjusted Rand index (ARI) between the Euclidean and Manhattan clusterings, number of clusters for each distance (noise excluded), and relative validity. 'Proteins in clusters' counts the rows that are in a cluster under both distances; the ARI is computed on these rows
+- HDBSCAN/Hdb_persistence_df_<combination>_TMT.tsv and HDBSCAN/Hdb_persistence_df_<combination>_UMAP.tsv: persistence of each cluster (first column `cluster`: cluster1, cluster2, ...) for each distance; noise has no persistence
+- HDBSCAN/Hdb_stats_<combination>_TMT.tsv and HDBSCAN/Hdb_stats_<combination>_UMAP.tsv: descriptive statistics of the cluster persistence for each distance
+- All_results_<combination>.markers_mapped.tsv: the input data with the PCA, t-SNE, UMAP and HDBSCAN results, the 'marker' column ('unknown' for proteins that are not markers) and, for each HDBSCAN clustering on the TMT expression data, the predominant marker of each cluster (columns ending in '_pred_marker'). Without --markers_file the file is All_results_<combination>.no_markers_mapped.tsv
+
+With --hdbscan_on_umap true, HDBSCAN also runs on the multi-dimensional UMAP coordinates and adds 4 files: HDBSCAN/HDBSCAN_CPU_results_<combination>.UMAP_multiple_coordinates.tsv, and the Summary, Hdb_persistence_df and Hdb_stats files ending in _UMAP_mult_coord.tsv; All_results then also carries the predominant markers of these clusters.
+
+If a combination fails, the remaining combinations are still processed, the output folder of the failed combination is renamed to <combination>_FAILED (<combination>_FAILED_2, _3, ... if that name is taken), the PROCESSING SUMMARY printed at the end reports how many combinations completed PCA, t-SNE and UMAP (a step counts only once its results file is written), names the failed combinations, and the program exits with code 1.
 
 \# Missing value imputation and aggregation of PSMs by master protein accession and psm sequence (peptide level):
 ```
 lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_peptide_level/df_for_clustering \
                             --out_name Pmar_peptide_level \
                             --group_combinations all \
-                            --method_tsne exact \
-                            --perplexity 50 \
-                            --cluster_selection_epsilon 0.025 \
-                            --min_size 6 \
-                            --min_dist 0.25 \
-                            --pca True \
-                            --feature_projection True \
+                            --tsne_method exact \
+                            --tsne_perplexity 50 \
+                            --hdbscan_epsilon 0.025 \
+                            --hdbscan_min_size 6 \
+                            --umap_min_dist 0.25 \
                             --markers_file Pmar_385markers.19359.12112024.capitalized.tsv \
                             --protein_features Formatted_input_data_Pmar/Pmar_formatted_protein_features.tsv
 ```
 ### Outputs produced: 
-Within newly created ‘Step5__Clustering_Pmar_peptide_level’:same outputs as above but by peptide.
+Within newly created ‘Step5__Clustering_Pmar_peptide_level’: same outputs as above but by peptide. Each peptide ('accession@sequence') takes the marker of its accession. A markers file row whose key is itself an 'accession@sequence' key matches only the identical peptide key, and takes precedence over a row for the bare accession. The number of marker accessions absent from the data is printed.
 
 #### Notes:
-1)	UMAP coordinates can be used as input for clustering and machine learning because UMAP is a deterministic method (unlike t-SNE)
-2)	PCA is not automatically calculated. To do so, you must enable the flag --pca  True. Multidimensional UMAP is time consuming, and it needs to be enabled in the command line.
-3)	Input will take the shared prefix of the files obtained in the previous step. In this case is ‘df_for_clustering’
-4)	If --feature_projection is enabled: projections are generated for tSNE, and UMAP. These will contain HDBSCAN clusters and markers (if markers provided). Also, if a valid --protein_features file is provided additional projections by features (Signal peptide, Target peptide, etc) will be generated.
-5)	if you are using an input that was not obtained with the current wokflow, you input must contain the following columns: 'Accession', 'calc.pI', 'Dataset', 'Number.of.PSMs.per.Protein.Group', and all expression data starting with the word TMT (e.,g.,'TMT126', 'TMT134N_1', 'TMT134N_2'... etc) 
+1)	--hdbscan_min_size is required. --hdbscan_min_sample defaults to the value of --hdbscan_min_size.
+2)	--group_combinations: join the experiments of a combination with a dash and separate combinations with commas, e.g., 'PL1,PLN-PLO' processes PL1 and PLNPLO. 'all' (the default) processes every combination of the input experiments.
+3)	t-SNE always runs openTSNE Barnes-Hut (theta 0.5) on CPU, whatever --device is. With --tsne_method barnes_hut the learning rate is 250 and the number of iterations 5000, whatever --tsne_learning_rate and --tsne_n_iter say; exact and fft run the same Barnes-Hut algorithm with --tsne_learning_rate and --tsne_n_iter.
+4)	PCA is an uncentred truncated singular value decomposition (TruncatedSVD) that keeps the smallest number of components explaining 99% of the variance (at most min(rows, columns) - 1). PCA and the multi-dimensional UMAP always run; --hdbscan_on_umap true only adds HDBSCAN on the multi-dimensional UMAP coordinates, which is memory and time consuming.
+5)	--device gpu runs PCA and UMAP with RAPIDS cuML when an NVIDIA GPU is available, and on CPU (scikit-learn TruncatedSVD, umap-learn) otherwise or when the GPU run fails; --device cpu forces PCA and UMAP onto the CPU.
+6)	UMAP is seeded, but its coordinates are not identical across machines, between GPU and CPU, or across library versions. HDBSCAN results can differ slightly between Linux and Windows and between hdbscan versions.
+7)	--protein_features is read and its accessions are checked against the input; the features are not added to the clustering outputs.
+8)	Input will take the shared prefix of the files obtained in the previous step. In this case is ‘df_for_clustering’
+9)	if you are using an input that was not obtained with the current wokflow, you input must contain the following columns: 'Accession', 'calc.pI', 'Dataset', 'Number.of.PSMs.per.Protein.Group', and all expression data starting with the word TMT (e.,g.,'TMT126', 'TMT134N_1', 'TMT134N_2'... etc) 
 
 
 # Step 6. Supervised machine learning classification (sml)

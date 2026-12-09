@@ -311,8 +311,7 @@ def summary(df, kind):
     cols2 = [col for col in df.columns if col.startswith('TMT')]
     ndf = df.loc[:, [cols1[0]] + cols2]
     mvals = ndf.groupby('Experiment',
-                        as_index=True).apply(lambda x: x.isna().sum())
-    del mvals['Experiment']
+                        as_index=True)[cols2].apply(lambda x: x.isna().sum())
     gvals = df.loc[:, cols1].groupby(
         'Experiment', as_index=True)[f'Master.Protein.Accessions'].apply(
                                                     lambda x: len(x.unique()))
@@ -387,7 +386,7 @@ def accessions_by_psms(df, filepath):
         d = {'Master.Protein.Accessions': 'Master.Protein.Accessions.original'}
         g.rename(columns=d, inplace=True)
         g['Master.Protein.Accessions'] = (g['Master.Protein.Accessions.original']
-                                          + '_' + g['Sequence'])
+                                          + '@' + g['Sequence'])
         dfs.append(g)
     cat = pd.concat(dfs)
     cat.to_csv(f'{filepath}.peptide.tsv', sep='\t', index=False)
@@ -410,6 +409,7 @@ def run_heatmap_explorer(file_in, outname, col_rm_threshold,
         for col in tmt_cols_prep:
             df[col] = df[col].replace(' ', '')
             # df[col] = df[col].astype('float')
+    lopit_utils.check_names(df['Experiment'].unique(), 'Experiment')
 
     newdf = df.copy(deep=True)
 

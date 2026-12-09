@@ -1,0 +1,29 @@
+name: lopit-cpu
+channels:
+  - conda-forge
+dependencies:
+  - python=3.14
+  - numpy=2.4
+  - pandas=3.0
+  - scikit-learn=1.9
+  - scipy
+  - matplotlib-base
+  - seaborn
+  - plotly
+  - dash
+  - plotnine
+  - patchworklib
+  - missingno
+  - venn
+  - natsort
+  - pypdf
+  - pillow
+  - param
+  - openpyxl
+  - hdbscan
+  - opentsne
+  - umap-learn
+  - pytorch
+  - pip
+  - pip:
+      - imbalanced-learn==0.14.2

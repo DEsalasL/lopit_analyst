@@ -8,6 +8,14 @@ import dataset_prep as dp
 from matplotlib.colors import hex2color
 from natsort import index_natsorted
 
+"""
+Visualization of dimensionality reduction projections and clustering results.
+
+This module generates scatter plots for PCA, t-SNE, and UMAP projections,
+colored by HDBSCAN cluster labels, marker annotations, or protein features.
+Supports both GPU-accelerated (RAPIDS cuML) and CPU-based (scikit-learn) backends.
+"""
+
 try:
     import rmm, cudf
     from cuml.manifold import TSNE
@@ -28,6 +36,22 @@ except ImportError:
 
 
 def create_myloop(perplexity, add_umap, pca, marker_info='', pred=False):
+    """
+    Build nested dictionary mapping configuration for projecting coordinates.
+
+    Args:
+        perplexity (int): t-SNE perplexity value for coordinate column naming
+        add_umap (bool): Whether to include UMAP-based clustering results
+        pca (bool): Whether to include PCA projection coordinates
+        marker_info (str): If non-empty, include marker-based visualizations
+        pred (bool): If True, include predicted marker label projections
+
+    Returns:
+        dict: Nested structure {(label_col, prob_col, distance): [(x, y, dirname), ...]}
+            where outer keys are clustering configurations and values are lists
+            of coordinate pairs for different projection methods
+    """
+
     if pca:
         param = [('PC1', 'PC2', 'PCA'),
                  (f'tSNE_dim_1_2c_{perplexity}', f'tSNE_dim_2_2c_{perplexity}',
@@ -62,6 +86,17 @@ def create_myloop(perplexity, add_umap, pca, marker_info='', pred=False):
 
 
 def create_marker_loop(perplexity):
+    """
+    Build a projection configuration dictionary for marker-based visualizations.
+
+    Args:
+        perplexity (int): t-SNE perplexity value for coordinate column naming
+
+    Returns:
+        dict: Mapping {(label_col, prob_col, distance): [(x, y, dirname), ...]}
+            with marker annotations across different distance metrics and projections
+    """
+
     param = [('PC1', 'PC2', 'PCA'), (f'tSNE_dim_1_2c_{perplexity}',
                                      f'tSNE_dim_2_2c_{perplexity}', 'tSNE'),
              ('UMAP_dim1_2c', 'UMAP_dim2_2c', 'UMAP')]
@@ -85,6 +120,20 @@ features_loop = {
 
 
 def custom_color_dic(df, label):
+    """
+    Generate RGB color palette for categorical labels.
+
+    Args:
+        df (DataFrame): Data containing label column
+        label (str): Column name to extract unique values from
+
+    Returns:
+        dict: Mapping {label_value: RGB_tuple} for each unique label
+
+    Raises:
+        SystemExit: If number of unique labels exceeds 50 (palette limit)
+    """
+
     vals = dp.check_label_len(df, label)
     if len(vals) <= 50:
         custom_hex_colors = lopit_utils.colors[: len(vals)]
@@ -99,9 +148,24 @@ def custom_color_dic(df, label):
 
 
 def projections(odf, dataset, sizes, loop_dic):
+    """
+    Generate scatter plot projections for multiple clustering configurations.
+
+    Args:
+        odf (str or DataFrame): Path to a TSV file or DataFrame with projection coordinates
+        dataset (str): Dataset name for plot titles
+        sizes (tuple): (min_size, max_size) for point sizing
+        loop_dic (dict): Nested dictionary from create_myloop() or create_marker_loop()
+            mapping clustering configs to projection coordinates
+
+    Returns:
+        str: 'Done' upon completion
+    """
+
     if not isinstance(odf, pd.DataFrame):
         df = pd.read_csv(odf, sep='\t', header=0)
         dataset = list(set(df['Dataset'].to_list()))[0]
+        lopit_utils.check_names([dataset], 'Dataset')
     else:
         df = odf
 
@@ -127,6 +191,21 @@ def projections(odf, dataset, sizes, loop_dic):
 
 
 def feature_projections(df, coord1, coord2, dataset, c_type, dic):
+    """
+    Generate projections colored by protein features (pI, PSMs, SP, TP, TM, GPI).
+
+    Args:
+        df (DataFrame): Data with projection coordinates and feature columns
+        coord1 (str): X-axis coordinate column name
+        coord2 (str): Y-axis coordinate column name
+        dataset (str): Dataset name for plot titles
+        c_type (str): Clustering type directory name
+        dic (dict): Feature configuration from features_loop global variable
+
+    Returns:
+        str: 'Done' upon completion
+    """
+
     cols = df.columns.to_list()
     updated_dic = {k: dic[k] for k in dic.keys() if dic[k][0] in cols}
     for i in updated_dic.keys():
@@ -139,6 +218,22 @@ def feature_projections(df, coord1, coord2, dataset, c_type, dic):
 
 def create_projections(markers_map, progress_df3, progress_df4,
                        dataset, perplexity, hdbscan_on_umap, pca):
+    """
+    Orchestrate generation of all projection visualizations and abundance profiles.
+
+    Args:
+        markers_map (DataFrame): Marker annotations (empty DataFrame if no markers)
+        progress_df3 (DataFrame): Data with projection coordinates and cluster labels
+        progress_df4 (DataFrame): Data for abundance profile calculations
+        dataset (str): Dataset name for plot titles
+        perplexity (int): t-SNE perplexity parameter
+        hdbscan_on_umap (bool): Whether to include UMAP-based clustering
+        pca (bool): Whether to include PCA projections
+
+    Returns:
+        None
+    """
+
     print('Creating projections')
     #   --- HDBSCAN cluster projections  --  #
     if markers_map.empty:
