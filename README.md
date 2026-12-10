@@ -31,10 +31,7 @@ Outputs from PD 3.1
 #### Prepared by user:
 -	**Phenotypic file**: It is a file containing information regarding the experiment and it must contain the following columns: ‘Sample.name’, ‘Experiment.name’, ‘Tag’, ‘Tag.name’, ‘Gradient.type’, ‘Peptide.amount’.  Peptide.amount column indicates the amount of total peptide for each channel before pooling the sample for mass spectrometry (e.g., PL_pData.tsv). 
 #### Optional files:
--	**Markers** (optional for step 5 but mandarory for step 6): file containing marker accessions to be used during supervised machine learning. This file must contain ALL accessions that appear in the predicted proteome files used for protein identification in PD. This is because any detected protein found in the proteomics experiment is reported by PD in the psm file.  These accessions should correspond to predicted nuclear, mitochondrial, plastid and/or symbiont proteins (fasta files) either single or either combination.  There are two acceptable formats:
-1) Two columns: ‘Accession’, ‘marker’. Step5 only takes this type of format, but you can provide it to Step6 for exploratory predictions.
-2) Multiple columns indicating dataset combinations (consistent with those of Step 5): 'Accession', 'PL1PL2', 'PLNPLO', etc.  This file is only accepted by Step6 and will provide custom classification for each dataset combination.
-- Note: any accession that is not labelled as marker must be labeled as ‘unknown’ (case sensitive)
+-	**Markers** (optional): file containing marker accessions.  These accessions should correspond to predicted nuclear, mitochondrial, plastid and/or symbiont proteins (fasta files) either single or either combination.  Format: two columns, ‘Accession’ and ‘marker’. Accessions not in the file are treated as ‘unknown’. At protein level, every accession in the markers file with a marker other than ‘unknown’ must be present in the data; clustering stops otherwise.
 -	**Proteins Feature** : tsv file containing the paths to outputs of Signal Peptide (e.g., Pmarinus.hq.2022_02_02.pred_res_2023_06_20.tsv), Target Peptide (e.g., Pmarinus.hq.2022_02_02_targetp2.tsv), deepTMHMM (e.g., Pmarinus.deeptmhmm.tmhmm.first-tm.tsv), Deeploc (e.g., Perkinsus_marinus.deeploc.140424.tsv), phobius (e.g., Pmarinus.hq.2022_02_02.Phobius.short.out). Format: two tab separated columns: ‘Type’, ‘Path’. See file called Sequence_properties.tsv
     #### Note: 
     - Outputs must contain each accession’s information in a single line  (aka short outputs)
@@ -59,7 +56,6 @@ conda activate lopit_analyst
   - Step 3. Removal of missing values (mv_removal)
   - Step 4. Missing value imputation and psm aggregation (imputation_aggregation)
   - Step 5. Dimensionality reduction and clustering (clustering)
-  - Step 6. Supervised machine learning classification (sml)
 
 # Study case:
 To illustrate how to use the program,  the Perkinsus marinus dataset is used. The example dataset PD3.1_14082024_example is available from the authors on request.  
@@ -311,7 +307,7 @@ If a combination fails, the remaining combinations are still processed, the outp
 
 \# Missing value imputation and aggregation of PSMs by master protein accession and psm sequence (peptide level):
 ```
-lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_protein_level/df_for_clustering \
+lopit_analyst.py clustering --input Step4__PSM_Normalization_Pmar_peptide_level/df_for_clustering \
                             --out_name Pmar_peptide_level \
                             --group_combinations all \
                             --tsne_method exact \
@@ -337,86 +333,4 @@ Within newly created ‘Step5__Clustering_Pmar_peptide_level’: same outputs as
 9)	if you are using an input that was not obtained with the current wokflow, you input must contain the following columns: 'Accession', 'calc.pI', 'Dataset', 'Number.of.PSMs.per.Protein.Group', and all expression data starting with the word TMT (e.,g.,'TMT126', 'TMT134N_1', 'TMT134N_2'... etc) 
 
 
-# Step 6. Supervised machine learning classification (sml)
-Three supervised machine learning methods are implemented: Support vector machine (SVM), Random Forest (RF), and ensemble by stacking SVM and RF as base estimators, with RF as metaestimator. For each method the best hyperparameters for a given dataset are obtanined and used for training and classification. A common prediction is also generated for stand-alone predictions with SVM and RF
-- How to specify the columns to be used in the analysis:
-   1) You must provide a txt file containing the names of the continous columns in the input file (--continuous_columns Pmarinus.continuous_cols.txt).
-      The workflow also allows the inclusion of categorical data, but unfortunately, the methods implemented here do not seem work well with such data and you should not include it, if you do so, do it at your own risk.
-   2) You can either use all of the specified continuous columns or apply a the '--feature_selection' flag to select the most informative continuous columns in your data.
-- Scaling:
-  You must set '--scaling False' if you are using solely TMT data that was preprocessed with the lopit_analyst_workflow (as it produces normalized TMT data). However, you must set '--scaling True' if you want to use calc.pI (isoelectric point). 
-- Markers:
-  1) As the number of proteins in the organelles vary, usually, a variable or unbalanced number of markers per organelle is available for machine learning. Such unbalance could lead to biases during the classification process. Hence, the workflow allows the user to balance training set via generation of synthetic markers (e.g., ‘Borderline’, or ‘Smote’) and to select the desired strategy (e.g., minority, not_minority, not_majority, all, auto, keep_ratio). For information on the strategies see https://imbalanced-learn.org/stable/references/generated/imblearn.over_sampling.SMOTE.html
-  2) The workflow splits the provided markers according to user-specified fractions:
-     - training and test sets to yield classifications with uncalibrated probabilities, or
-     - training, calibration, and test sets to yield classifications with calibrated probabilities. To enable this behavior set '--calibration True' and provide the corresponding fraction value for each set.  Depending on the number or markers per organelle, you might have very few markers for calibration and in such a case calibration will be unrealiable. For this reason, the workflow allows you to generate synthetic markers by setting '--augment_calibration_set True'.
-- Parallel processing:
-  To enable paralell processing you can pass the number of CPUs to be used for the process. For example, n_jobs 1 or n_jobs 2 will allow you to use 1 or 2 CPUs, respectively. You can also use -2 to use all but 1 available CPUs. However, you must be careful when declaring n_jobs -2 as you might interfere with other concurrent processes in the system.
-
-** Note: for each method you will find a directory containing the metrics needed to judge whether you should or not trust the predicted classification.**
-
-\# SML by master protein accession:
-```
-lopit_analyst.py sml --input Step5__Clustering_Pmar_protein_level/PL1PL2PLNPLO/All_results_PL1PL2PLNPLO.markers_mapped.tsv \
-                     --out_name Pmar_protein_level_smote \
-                     --markers_file  Pmar_385markers.19359.12112024.capitalized.tsv \
-                     --balancing_method Smote \
-                     --sampling_strategy auto \
-                     --threshold 0.99 \
-                     --scaling True \
-                     --continuous_columns Pmarinus.continuous_cols.txt \
-                     --n_jobs -2  \
-                     --out_name $output_dir\protein_smote_0.99 \
-                     --calibration True  \
-                     --test_fraction 0.2 \
-                     --training_fraction 0.5 \
-                     --calibration_fraction 0.3 \
-                     --augment_calibration_set True \
-                     --additional_file Pmarinus.eval0.001.PTHR17-Score.tsv
-```
-### Outputs produced: 
-Within newly created ‘Step6__SML_predictions_Pmar_protein_level’:
-A new directory for each directory in Step5 is created containing:
-### Maing output:
-- Final_df_<experiment_combination>.SML.Supervised.ML.tsv
-### Additional outputs
-- 
-- Assessment metrics by experiment (precision, recall, f1-score, support):
-  SVM.<experiment_combination>.assessment.metrics.xlsx, 
-  RF.<experiment_combination>.assessment.metrics.xlsx, 
-  STACK.<experiment_combination>.assessment.metrics.xlsx (STACK corresponds to the ensemble of SVM and RF(RF))
-
-- Detailed probabilities for each method:
-  <experiment_combination>.probabilities.xlsx
-
-\# SML by master protein accession and psms sequence:
-```
-lopit_analyst.py sml --input Step5__Clustering_Pmar_accpsm/PL1PL2PLNPLO/All_results_PL1PL2PLNPLO.tsv \
-                     --out_name Pmar_protein_level_smote \
-                     --markers_file  Pmar_385markers.19359.12112024.capitalized.tsv \
-                     --balancing_method SmoteNC \
-                     --sampling_strategy auto \
-                     --threshold 0.99 \
-                     --scaling True \
-                     --continuous_columns Pmarinus.continuous_cols.txt \
-                     --n_jobs -2  \
-                     --out_name $output_dir\protein_smote_0.99 \
-                     --calibration True  \
-                     --test_fraction 0.2 \
-                     --training_fraction 0.5 \
-                     --calibration_fraction 0.3 \
-                     --augment_calibration_set True \
-                     --additional_file Pmarinus.eval0.001.PTHR17-Score.tsv
-```
-### Outputs produced: 
-Within newly created ‘Step6__SML_predictions_Pmar_accpsm’: same outputs as above but by accession-psm
-### Note:
-if you are using an input that was not obtained with the current wokflow:
-1)	Your input must contain the following columns: 'Accession', and all the expression data starting with the word TMT (e.,g.,'TMT126', 'TMT134N_1', 'TMT134N_2'... etc).  The input file must be inside a directory within a main directory (emulating the directory architecture that is generated by Step5 of this workflow). Subdirectory names must correspond to the dataset combination associated with the input file within them (e.g., PLOPLN1, PL1, PLNPL2, etc) and the name of the file must have a common handle separated by 'underscore' from the dataset combination (e.g., Final_df_PLOPLN1.tsv, Final_df_PL1.tsv, Final_df_PLNPL2.tsv, etc).
-2)	Your markers file can be global or local (see markers file format 
-      section). This file is important when dealing with prediction of multiple 
-      lopit maps
-### IMPORTANT:
-**If SML classifications are overpredicting classes**:
-
-This is likely an indicative that you are not providing enough markers as there might be unaccounted clusters to be classified. how to solve this? use hierarchical clustering and color the clusters by similarity, then generate parallel plots and see the abundance distribution profiles for these and identify if there is more than one 'population' of abundance distribution profiles. if that's the case, then it means that you need to tease appart these different abundance distribution profiles and redo the sml classification with a new set of markers that considers markers for the newly identified population of profiles.
+# Step 6 (supervised machine learning, sml) is not available in this release
